@@ -1,5 +1,6 @@
 """Flask application entry point for Research Paper Analyzer."""
 
+import io
 import os
 import uuid
 import tempfile
@@ -26,10 +27,8 @@ EXPORT_DIR = os.path.join(os.path.dirname(__file__), "exports")
 os.makedirs(EXPORT_DIR, exist_ok=True)
 
 # In-memory store for the latest analysis results (single-user, one at a time)
-_current_results: dict | None = None
-_current_pdf_path: str | None = None
-_current_upload_id: str | None = None
-_current_results_id: str | None = None
+_active_upload: tuple[str, str] | None = None  # opaque ID, PDF path
+_active_analysis: tuple[str, dict] | None = None  # opaque ID, results
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +91,7 @@ def index():
 
 @app.route("/api/upload", methods=["POST"])
 def upload():
-    global _current_pdf_path, _current_upload_id
+    global _active_upload
 
     if "file" not in request.files:
         return jsonify({"error": "No file provided."}), 400
@@ -107,20 +106,21 @@ def upload():
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     file.save(tmp.name)
     tmp.close()
-    _current_pdf_path, _current_upload_id = tmp.name, uuid.uuid4().hex
+    upload_id = uuid.uuid4().hex
+    _active_upload = upload_id, tmp.name
 
     return jsonify({
         "message": "File uploaded successfully.",
         "filename": file.filename,
-        "upload_id": _current_upload_id,
+        "upload_id": upload_id,
     })
 
 
 @app.route("/api/analyze", methods=["POST"])
 def analyze():
-    global _current_results, _current_results_id
+    global _active_analysis
 
-    pdf_path, upload_id = _current_pdf_path, _current_upload_id
+    upload_id, pdf_path = _active_upload or (None, None)
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
         return jsonify({"error": "Invalid request."}), 400
@@ -133,14 +133,14 @@ def analyze():
     from nlp.analyzer import analyze_paper
 
     def generate():
-        global _current_results, _current_results_id
+        global _active_analysis
         import json
         for event in analyze_paper(pdf_path):
             # Capture the final results
             try:
                 payload = json.loads(event.replace("data: ", "", 1).strip())
                 if "results" in payload:
-                    _current_results, _current_results_id = payload["results"], upload_id
+                    _active_analysis = upload_id, payload["results"]
             except (json.JSONDecodeError, ValueError):
                 pass
             yield event
@@ -155,14 +155,45 @@ def analyze():
     )
 
 
+@app.post("/api/evidence-page/<int:page_number>")
+def evidence_page(page_number):
+    """Return only a page linked to a verified excerpt in the active analysis."""
+    from nlp.evidence import render_evidence_page
+
+    body = request.get_json(silent=True)
+    active = _active_upload
+    analysis = _active_analysis
+    if not isinstance(body, dict) or not active or not analysis:
+        return jsonify({"error": "No current source preview is available."}), 404
+    upload_id, path = active
+    result_id, result = analysis
+    if body.get("upload_id") != upload_id or result_id != upload_id:
+        return jsonify({"error": "The active paper changed. Reanalyze this document."}), 409
+    pages = {item.get("page") for item in result.get("finding_evidence", [])
+             if item.get("status") == "located"}
+    if page_number < 1 or page_number not in pages:
+        return jsonify({"error": "No verified excerpt was found for this page."}), 404
+    try:
+        png = render_evidence_page(path, page_number)
+    except (ValueError, OSError, RuntimeError):
+        return jsonify({"error": "The page preview is unavailable. Open the original PDF instead."}), 422
+    response = send_file(io.BytesIO(png), mimetype="image/png", conditional=False)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @app.route("/api/export", methods=["POST"])
 def export_pdf():
-    global _current_results
-    if not _current_results:
+    analysis = _active_analysis
+    if not analysis:
         return jsonify({"error": "No analysis results available."}), 400
 
-    data = request.get_json() or {}
-    if data.get("upload_id") and data["upload_id"] != _current_results_id:
+    result_id, results = analysis
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid export request."}), 400
+    if data.get("upload_id") and data["upload_id"] != result_id:
         return jsonify({"error": "The active analysis changed. Analyze this PDF again before exporting."}), 409
     sections = data.get("sections", [])
     if not sections:
@@ -172,7 +203,7 @@ def export_pdf():
     export_path = os.path.join(EXPORT_DIR, f"{export_id}.pdf")
 
     try:
-        _build_export_pdf(_current_results, sections, export_path)
+        _build_export_pdf(results, sections, export_path)
     except Exception as e:
         return jsonify({"error": f"PDF generation failed: {e}"}), 500
 
