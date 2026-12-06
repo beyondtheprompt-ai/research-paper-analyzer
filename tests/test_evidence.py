@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import fitz
 
-from nlp.evidence import locate_quote
+from nlp.evidence import locate_quote, render_evidence_page
 from nlp.extractor import extract_text_from_pdf
 
 
@@ -58,6 +58,23 @@ class PageEvidenceTests(unittest.TestCase):
             with patch("nlp.extractor._ocr_extract_pages", return_value=["", QUOTE]):
                 data = extract_text_from_pdf(str(path))
             self.assertEqual(locate_quote(QUOTE, data["page_text"])["page"], 2)
+
+    def test_page_raster_is_bounded_and_physical_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preview.pdf"
+            with fitz.open() as doc:
+                doc.new_page(width=6000, height=3000)
+                page = doc.new_page(width=240, height=480)
+                page.draw_rect(fitz.Rect(0, 0, 240, 480), fill=(0, 0, 0), color=(0, 0, 0))
+                doc.save(path)
+            first = fitz.Pixmap(render_evidence_page(str(path), 1, 320))
+            second = fitz.Pixmap(render_evidence_page(str(path), 2, 320))
+            self.assertEqual((first.width, first.height), (320, 160))
+            self.assertEqual((second.width, second.height), (160, 320))
+            self.assertEqual(first.pixel(30, 30), (255, 255, 255))
+            self.assertEqual(second.pixel(30, 30), (0, 0, 0))
+            with self.assertRaises(ValueError):
+                render_evidence_page(str(path), 3)
 
 
 if __name__ == "__main__":
