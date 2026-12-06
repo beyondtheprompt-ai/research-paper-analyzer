@@ -66,6 +66,9 @@
   const MAX_SIZE = 25 * 1024 * 1024; // 25 MB
   const CIRCUMFERENCE = 2 * Math.PI * 78; // ~490.088
   let selectedFile = null;
+  let pdfPreviewUrl = null;
+  let activeUploadId = null;
+  let currentAnalysis = 0;
   let analysisResults = null;
   let dragCounter = 0;
 
@@ -86,7 +89,8 @@
   // ============================================================
 
   function initTheme() {
-    const saved = localStorage.getItem("rpa-theme");
+    let saved;
+    try { saved = localStorage.getItem("rpa-theme"); } catch (_) {}
     if (saved) {
       document.documentElement.setAttribute("data-theme", saved);
     }
@@ -105,7 +109,7 @@
       next = prefersDark ? "light" : "dark";
     }
     html.setAttribute("data-theme", next);
-    localStorage.setItem("rpa-theme", next);
+    try { localStorage.setItem("rpa-theme", next); } catch (_) {}
 
     // Momentary animation on the toggle button
     themeToggle.classList.add("theme-toggle--animating");
@@ -116,6 +120,7 @@
 
   themeToggle.addEventListener("click", toggleTheme);
   initTheme();
+  showState("upload");
 
   // ============================================================
   // Header scroll shrink
@@ -125,45 +130,21 @@
 
   function initReadingProgress() {
     var bar = document.getElementById("readingProgressBar");
-    if (!bar) return;
+    const workspace = document.getElementById("reader-workspace");
+    if (!bar || !workspace) return;
 
     function updateProgress() {
       if (stateResults.hidden) return;
-      var scrollTop = window.scrollY || document.documentElement.scrollTop;
-      var docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      var scrollTop = workspace.scrollTop;
+      var docHeight = workspace.scrollHeight - workspace.clientHeight;
       var ratio = docHeight > 0 ? Math.min(scrollTop / docHeight, 1) : 0;
       bar.style.transform = "scaleX(" + ratio + ")";
     }
 
-    window.addEventListener("scroll", updateProgress, { passive: true });
+    workspace.addEventListener("scroll", updateProgress, { passive: true });
   }
 
   initReadingProgress();
-
-  // ============================================================
-  // Typewriter effect
-  // ============================================================
-
-  function typewriterEffect(element, text, speed) {
-    element.textContent = "";
-    element.classList.remove("typewriter-done");
-    let i = 0;
-    function type() {
-      if (i < text.length) {
-        element.textContent += text.charAt(i);
-        i++;
-        setTimeout(type, speed);
-      } else {
-        element.classList.add("typewriter-done");
-      }
-    }
-    type();
-  }
-
-  // Run typewriter on page load
-  setTimeout(function () {
-    typewriterEffect(heroTagline, "Analysis, completely offline", 45);
-  }, 500);
 
   // ============================================================
   // State switching
@@ -191,7 +172,8 @@
     }
 
     // Scroll to top on state change
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    document.getElementById("reader-workspace").scrollTop = 0;
+    document.body.dataset.workspaceState = state;
   }
 
   // ============================================================
@@ -234,7 +216,15 @@
   // Drag-and-drop + file selection (upload zone)
   // ============================================================
 
-  uploadZone.addEventListener("click", function () { fileInput.click(); });
+  uploadZone.addEventListener("click", function (event) {
+    if (event.target !== fileInput) fileInput.click();
+  });
+  uploadZone.addEventListener("keydown", function (event) {
+    if (event.target === uploadZone && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      fileInput.click();
+    }
+  });
 
   uploadZone.addEventListener("dragenter", function (e) {
     e.preventDefault();
@@ -454,22 +444,27 @@
   analyzeBtn.addEventListener("click", async function () {
     if (!selectedFile) return;
 
+    const run = ++currentAnalysis;
+    const submittedFile = selectedFile;
     // Upload the file
     var formData = new FormData();
-    formData.append("file", selectedFile);
+    formData.append("file", submittedFile);
 
     analyzeBtn.disabled = true;
 
     try {
       var uploadRes = await fetch("/api/upload", { method: "POST", body: formData });
       var uploadData = await uploadRes.json();
+      if (run !== currentAnalysis) return;
 
       if (!uploadRes.ok) {
         showError(uploadData.error || "Upload failed.");
         analyzeBtn.disabled = false;
         return;
       }
+      activeUploadId = uploadData.upload_id || null;
     } catch (err) {
+      if (run !== currentAnalysis) return;
       showError("Upload failed. Please try again.");
       analyzeBtn.disabled = false;
       return;
@@ -481,49 +476,110 @@
 
     // Start analysis with SSE
     try {
-      var response = await fetch("/api/analyze", { method: "POST" });
-      var reader = response.body.getReader();
-      var decoder = new TextDecoder();
-
-      var buffer = "";
-
+      var response = await fetch("/api/analyze", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_id: activeUploadId })
+      });
+      if (run !== currentAnalysis) return;
+      if (!response.ok || !response.body) {
+        const problem = await response.json().catch(function () { return {}; });
+        throw new Error(problem.error || "Could not start analysis.");
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
       while (true) {
-        var result = await reader.read();
-        if (result.done) break;
-        buffer += decoder.decode(result.value, { stream: true });
-
-        // Parse SSE events from buffer
-        var lines = buffer.split("\n\n");
-        buffer = lines.pop(); // keep incomplete chunk
-
-        for (var idx = 0; idx < lines.length; idx++) {
-          var line = lines[idx];
-          if (!line.startsWith("data: ")) continue;
-          try {
-            var payload = JSON.parse(line.substring(6));
-            updateProgress(payload);
-
-            if (payload.results) {
-              analysisResults = payload.results;
-              renderResults(payload.results);
-              // 500ms delay so user sees 100% ring
-              await new Promise(function (resolve) { setTimeout(resolve, 500); });
-              showState("results");
-            } else if (payload.data && payload.data.error) {
-              showError(payload.data.error);
-              showState("upload");
-              analyzeBtn.disabled = false;
-            }
-          } catch (e) {
-            // ignore parse errors
+        const packet = await reader.read();
+        if (run !== currentAnalysis) { await reader.cancel(); return; }
+        if (packet.done) break;
+        buffer += decoder.decode(packet.value, {stream: true});
+        const events = buffer.split("\n\n");
+        buffer = events.pop();
+        for (const event of events) {
+          const line = event.split("\n").find(function (part) { return part.startsWith("data: "); });
+          if (!line) continue;
+          let payload;
+          try { payload = JSON.parse(line.slice(6)); } catch (_) { continue; }
+          updateProgress(payload);
+          if (payload.results) {
+            analysisResults = payload.results;
+            clearPdfPreview();
+            pdfPreviewUrl = URL.createObjectURL(submittedFile);
+            document.getElementById("activePaperTitle").textContent = submittedFile.name;
+            renderResults(payload.results);
+            showState("results");
+            await reader.cancel().catch(function () {});
+            return;
+          }
+          if (payload.data && payload.data.error) {
+            throw new Error("Analysis could not finish for this PDF.");
           }
         }
       }
+      throw new Error("The analysis stopped before returning results. Please try again.");
     } catch (err) {
-      showError("Analysis failed. Please try again.");
+      if (run !== currentAnalysis) return;
+      showError(err.message || "Analysis failed. Please try again.");
       showState("upload");
       analyzeBtn.disabled = false;
     }
+  });
+
+  function clearPdfPreview() {
+    if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+    pdfPreviewUrl = null;
+    const link = document.getElementById("proofOpen");
+    link.hidden = true;
+    link.removeAttribute("href");
+  }
+
+  function inspectFinding(index, focus) {
+    const findings = analysisResults && analysisResults.key_findings;
+    const evidence = analysisResults && analysisResults.finding_evidence;
+    const row = evidence && evidence[index];
+    const status = document.getElementById("proofStatus");
+    const excerpt = document.getElementById("proofExcerpt");
+    const open = document.getElementById("proofOpen");
+    const note = document.getElementById("proofNote");
+    const stage = document.getElementById("proofStage");
+    const page = row && row.status === "located" && Number.isSafeInteger(row.page) &&
+      row.page > 0 && row.page <= Number(analysisResults.doc_info && analysisResults.doc_info.page_count);
+    const hasExcerpt = page && typeof row.excerpt === "string" && Boolean(row.excerpt.trim());
+    const title = document.getElementById("proofTitle");
+    document.querySelectorAll("[data-proof-index]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", String(Number(btn.dataset.proofIndex) === index));
+    });
+    title.textContent = findings && findings[index] ? "Finding " + (index + 1) : "Follow the finding";
+    status.textContent = hasExcerpt ? "Exact excerpt · PDF page " + row.page :
+      (row && row.status === "ambiguous" ? "Excerpt appears on multiple pages" :
+        (index >= 0 ? "No exact source located" : "No finding selected"));
+    stage.dataset.location = hasExcerpt ? "located" : "initial";
+    document.getElementById("proofPageMark").textContent = hasExcerpt ? "P. " + row.page : "PDF";
+    excerpt.hidden = !hasExcerpt;
+    excerpt.textContent = hasExcerpt ? row.excerpt : "";
+    note.textContent = hasExcerpt ? "Excerpt location verified against extracted text. Read the page to judge whether it supports the finding." :
+      (index >= 0 ? "No single page can be linked. Treat this finding as a reading lead, not a cited claim." :
+        "Use Key Findings to inspect a claim and return to your source.");
+    open.hidden = !hasExcerpt || !pdfPreviewUrl;
+    open.removeAttribute("href");
+    if (!open.hidden) {
+      open.href = pdfPreviewUrl + "#page=" + row.page;
+      open.textContent = "Open PDF page " + row.page;
+    }
+    // Update visual depth only while the scene animates; no continuous render loop.
+    if (hasExcerpt && stage.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const sheet = stage.querySelector(".proof-sheet:last-child");
+      sheet.getAnimations().forEach(function (animation) { animation.cancel(); });
+      sheet.animate([{transform:"translate3d(0,0,0) rotateX(26deg) rotateY(-19deg) rotateZ(-9deg)"},
+        {transform:"translate3d(12px,-9px,42px) rotateX(9deg) rotateY(-9deg) rotateZ(0)"}],
+        {duration:460,easing:"cubic-bezier(.2,.8,.2,1)"});
+    }
+    if (focus) title.focus();
+  }
+
+  document.getElementById("findingsText").addEventListener("click", function (event) {
+    const control = event.target.closest("[data-proof-index]");
+    if (control) inspectFinding(Number(control.dataset.proofIndex), true);
   });
 
   // ============================================================
@@ -686,10 +742,16 @@
     // Key Findings — finding cards
     var findings = r.key_findings || [];
     var findingsHtml = "";
+    var evidence = r.finding_evidence || [];
     for (var fi = 0; fi < findings.length; fi++) {
+      var evidenceStatus = evidence[fi] && evidence[fi].status;
+      var badge = evidenceStatus === "located" ? "Exact excerpt" :
+        (evidenceStatus === "ambiguous" ? "Multiple pages" : "No exact excerpt");
       findingsHtml += '<div class="finding-card">' +
         '<div class="finding-card__number">' + (fi + 1) + '</div>' +
-        '<div class="finding-card__text">' + escHtml(findings[fi]) + '</div>' +
+        '<div class="finding-card__text"><p>' + escHtml(findings[fi]) + '</p>' +
+        '<div class="proof-actions"><span class="proof-badge">' + badge + '</span><button type="button" class="proof-button" data-proof-index="' + fi +
+        '" aria-pressed="false" aria-label="Inspect source for finding ' + (fi + 1) + '">Inspect source <span aria-hidden="true">→</span></button></div></div>' +
         '</div>';
     }
     document.getElementById("findingsText").innerHTML = findingsHtml || "<p>No key findings available.</p>";
@@ -742,8 +804,8 @@
     // Model Evaluation
     renderEvaluation(r.evaluation, r.embeddings);
 
-    // Activate first section
-    activateSection("summary");
+    inspectFinding(-1, false);
+    activateSection("key_findings");
 
     // Setup bottom sheet for mobile
     setupBottomSheet();
@@ -1101,7 +1163,7 @@
       var res = await fetch("/api/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sections: sections }),
+        body: JSON.stringify({ sections: sections, upload_id: activeUploadId }),
       });
       var data = await res.json();
 
@@ -1127,6 +1189,9 @@
   // ============================================================
 
   newAnalysisBtn.addEventListener("click", function () {
+    currentAnalysis++;
+    clearPdfPreview();
+    activeUploadId = null;
     selectedFile = null;
     analysisResults = null;
     fileInput.value = "";
@@ -1144,10 +1209,6 @@
     destroyUploadParticles();
     createUploadParticles();
 
-    // Re-trigger typewriter
-    setTimeout(function () {
-      typewriterEffect(heroTagline, "Analysis, completely offline", 45);
-    }, 300);
   });
 
 })();
