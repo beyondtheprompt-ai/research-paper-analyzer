@@ -9,12 +9,13 @@ from typing import Generator
 import spacy
 
 from .extractor import extract_text_from_pdf
+from .evidence import locate_quote
 from .summarizer import (
     generate_summary,
     extractive_summary,
     extract_methodology,
     extract_results,
-    extract_key_findings,
+    extract_finding_entries,
     generate_strengths_weaknesses,
     generate_future_scope,
 )
@@ -98,7 +99,11 @@ def analyze_paper(pdf_path: str) -> Generator[str, None, None]:
 
         # Step 7: Key findings
         yield _progress(7, "Extracting key findings...")
-        results["key_findings"] = extract_key_findings(text)
+        entries = extract_finding_entries(text)
+        results["key_findings"] = [finding for finding, _ in entries]
+        results["finding_evidence"] = [
+            locate_quote(quote, doc_info["page_text"]) for _, quote in entries
+        ]
 
         # Step 8: Strengths & weaknesses
         yield _progress(8, "Evaluating strengths and weaknesses...")

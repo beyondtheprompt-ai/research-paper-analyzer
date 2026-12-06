@@ -172,38 +172,40 @@ def extract_results(text: str, nlp) -> str:
     return _ollama_summarize(source, system, user)
 
 
-def extract_key_findings(text: str) -> list[str]:
-    """Top findings as a numbered list via Ollama, with LSA fallback."""
-    system = (
-        "You are a research assistant extracting key findings and explaining why they matter."
-    )
+def extract_finding_entries(text: str) -> list[tuple[str, str]]:
+    """Return model findings with optional verbatim locator candidates."""
+    system = "You are a research assistant extracting key findings."
     user = (
-        "Extract exactly 5 KEY FINDINGS. For each: write 2-3 sentences, "
-        "explain what was found AND why it matters, use plain language, "
-        "do not copy sentences from the paper. Format as:\n"
-        "1. [finding]\n2. [finding]\n3. [finding]\n4. [finding]\n5. [finding]\n\n"
+        "Extract up to five findings from the paper and explain why each matters. "
+        "Use one line per item. After three vertical bars, include one verbatim "
+        "contiguous excerpt (8–30 words) copied from the paper. Use NONE when "
+        "no exact excerpt is available. Do not invent or rewrite excerpts. "
+        "Format: 1. [finding and why it matters] ||| [verbatim excerpt or NONE]\n\n"
         "Paper:\n{text}"
     )
     raw = _ollama_summarize(text, system, user)
-
-    # Parse numbered lines
     findings = []
     for line in raw.splitlines():
-        line = line.strip()
-        m = re.match(r'^[1-5][.)]\s+(.+)', line)
-        if m:
-            findings.append(m.group(1).strip())
-
+        m = re.match(r"^[1-5][.)]\s+(.+)", line.strip())
+        if not m:
+            continue
+        finding, _, quote = m.group(1).partition("|||")
+        quote = quote.strip().strip('“”"').strip()
+        if finding.strip():
+            findings.append((finding.strip(), "" if quote.upper() == "NONE" else quote))
     if len(findings) >= 2:
-        return findings
+        return findings[:5]
 
-    # Fallback: LSA extractive sentences
     parser = PlaintextParser.from_string(text, Tokenizer(LANG))
-    stemmer = Stemmer(LANG)
-    summarizer = LsaSummarizer(stemmer)
+    summarizer = LsaSummarizer(Stemmer(LANG))
     summarizer.stop_words = get_stop_words(LANG)
-    sentences = summarizer(parser.document, 6)
-    return [str(s).strip() for s in sentences if len(str(s).strip()) > 20]
+    sentences = [str(s).strip() for s in summarizer(parser.document, 6)]
+    return [(sentence, sentence) for sentence in sentences if len(sentence) > 20]
+
+
+def extract_key_findings(text: str) -> list[str]:
+    """Preserve the finding-only interface used by existing callers."""
+    return [finding for finding, _ in extract_finding_entries(text)]
 
 
 def generate_strengths_weaknesses(text: str) -> dict[str, str]:
