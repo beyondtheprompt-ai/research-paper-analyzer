@@ -339,6 +339,21 @@
 
         </div>
 
+        <section class="reading-brief" aria-labelledby="brief-title">
+          <div class="brief-header">
+            <div><p class="field-kicker">READING BRIEF / START HERE</p><h3 id="brief-title">Three things to check</h3></div>
+            <p id="briefCoverage" class="brief-coverage"></p>
+          </div>
+          <div class="brief-grid">
+            <article><h4>What was tested?</h4><p id="briefMethod"></p>
+              <button type="button" data-brief-section="methodology">Read methodology <span aria-hidden="true">→</span></button></article>
+            <article><h4>What did they find?</h4><p id="briefResult"></p>
+              <button type="button" data-brief-section="results_discussion">Read results <span aria-hidden="true">→</span></button></article>
+            <article><h4>What might not hold?</h4><p id="briefLimits"></p><small>AI reviewer notes, not author-stated evidence.</small>
+              <button type="button" data-brief-section="strengths_weaknesses">Review strengths and limits <span aria-hidden="true">→</span></button></article>
+          </div>
+        </section>
+
         <div class="field-reader-grid">
         <aside class="proof-room" id="proofRoom" aria-labelledby="proofTitle">
           <div class="proof-header">
@@ -346,19 +361,24 @@
             <h3 id="proofTitle" tabindex="-1">Follow the finding</h3>
             <p>Select a finding to see whether the analyzer located an exact excerpt in the PDF.</p>
           </div>
-          <div class="proof-stage" id="proofStage" aria-hidden="true" data-location="initial">
-            <div class="proof-grid"></div>
-            <div class="proof-scene">
-              <div class="proof-sheet"></div><div class="proof-sheet"></div>
-              <div class="proof-sheet"><span>FIELDNOTES</span><i></i><i></i><i></i><strong id="proofPageMark">PDF</strong></div>
-            </div>
-            <span class="proof-stage-index">PAPER / SOURCE</span>
-          </div>
           <div class="proof-detail">
             <p class="proof-label" id="proofStatus" role="status">No finding selected</p>
             <blockquote id="proofExcerpt" hidden></blockquote>
+            <p id="proofPreviewMessage" class="proof-preview-message" role="status" hidden></p>
             <p id="proofNote">Use Key Findings to inspect a claim and return to your source.</p>
             <a class="proof-open" id="proofOpen" target="_blank" rel="noopener" hidden>Open verified page</a>
+          </div>
+          <div class="proof-stage" id="proofStage" data-location="initial" data-preview="idle">
+            <div class="proof-grid" aria-hidden="true"></div>
+            <div class="proof-scene" aria-hidden="true">
+              <div class="proof-sheet"></div><div class="proof-sheet"></div>
+              <div class="proof-sheet"><span>FIELDNOTES</span><i></i><i></i><i></i><strong id="proofPageMark">PDF</strong></div>
+            </div>
+            <span class="proof-stage-index" aria-hidden="true">PAPER / SOURCE</span>
+            <button type="button" class="proof-page-image" id="proofImageButton" aria-label="Enlarge the source page" hidden>
+              <img id="proofImage" alt="" decoding="async">
+              <span aria-hidden="true">Enlarge page</span>
+            </button>
           </div>
         </aside>
 
@@ -565,6 +585,14 @@
       </div>
     </div>
   </div>
+
+  <dialog id="proofDialog" class="proof-dialog" aria-labelledby="proofDialogTitle">
+    <div class="proof-dialog-bar">
+      <h2 id="proofDialogTitle">Source page</h2>
+      <form method="dialog"><button type="submit">Close preview</button></form>
+    </div>
+    <img id="proofDialogImage" alt="">
+  </dialog>
 
   <!-- Toast -->
   <div id="toastContainer" class="fixed bottom-6 right-6 z-50 flex flex-col gap-2 pointer-events-none"></div>
