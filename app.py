@@ -28,6 +28,8 @@ os.makedirs(EXPORT_DIR, exist_ok=True)
 # In-memory store for the latest analysis results (single-user, one at a time)
 _current_results: dict | None = None
 _current_pdf_path: str | None = None
+_current_upload_id: str | None = None
+_current_results_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -90,7 +92,7 @@ def index():
 
 @app.route("/api/upload", methods=["POST"])
 def upload():
-    global _current_pdf_path
+    global _current_pdf_path, _current_upload_id
 
     if "file" not in request.files:
         return jsonify({"error": "No file provided."}), 400
@@ -105,32 +107,40 @@ def upload():
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     file.save(tmp.name)
     tmp.close()
-    _current_pdf_path = tmp.name
+    _current_pdf_path, _current_upload_id = tmp.name, uuid.uuid4().hex
 
     return jsonify({
         "message": "File uploaded successfully.",
         "filename": file.filename,
+        "upload_id": _current_upload_id,
     })
 
 
 @app.route("/api/analyze", methods=["POST"])
 def analyze():
-    global _current_results
+    global _current_results, _current_results_id
 
-    if not _current_pdf_path or not os.path.exists(_current_pdf_path):
+    pdf_path, upload_id = _current_pdf_path, _current_upload_id
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Invalid request."}), 400
+    requested_id = payload.get("upload_id")
+    if requested_id and requested_id != upload_id:
+        return jsonify({"error": "The active document changed. Please reselect and upload your PDF."}), 409
+    if not pdf_path or not os.path.exists(pdf_path):
         return jsonify({"error": "No PDF uploaded. Please upload a file first."}), 400
 
     from nlp.analyzer import analyze_paper
 
     def generate():
-        global _current_results
+        global _current_results, _current_results_id
         import json
-        for event in analyze_paper(_current_pdf_path):
+        for event in analyze_paper(pdf_path):
             # Capture the final results
             try:
                 payload = json.loads(event.replace("data: ", "", 1).strip())
                 if "results" in payload:
-                    _current_results = payload["results"]
+                    _current_results, _current_results_id = payload["results"], upload_id
             except (json.JSONDecodeError, ValueError):
                 pass
             yield event
@@ -152,6 +162,8 @@ def export_pdf():
         return jsonify({"error": "No analysis results available."}), 400
 
     data = request.get_json() or {}
+    if data.get("upload_id") and data["upload_id"] != _current_results_id:
+        return jsonify({"error": "The active analysis changed. Analyze this PDF again before exporting."}), 409
     sections = data.get("sections", [])
     if not sections:
         return jsonify({"error": "No sections selected for export."}), 400
