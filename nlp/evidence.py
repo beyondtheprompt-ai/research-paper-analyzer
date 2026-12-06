@@ -27,3 +27,20 @@ def locate_quote(quote: str, pages: list[str]) -> dict:
     if not matches:
         return {"status": "unlocated"}
     return {"status": "located", "page": matches[0], "excerpt": needle}
+
+
+def render_evidence_page(pdf_path: str, page_number: int, max_edge: int = 1440) -> bytes:
+    """Rasterize one physical PDF page; cap both pixel dimensions."""
+    import fitz
+
+    if not 1 <= max_edge <= 1600 or page_number < 1:
+        raise ValueError("Invalid preview bounds")
+    with fitz.open(pdf_path) as doc:
+        if not doc.is_pdf or page_number > len(doc):
+            raise ValueError("Physical page not found")
+        page = doc[page_number - 1]
+        edge = max(page.rect.width, page.rect.height)
+        if edge <= 0:
+            raise ValueError("Invalid page dimensions")
+        scale = max_edge / edge
+        return page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False, annots=False).tobytes("png")
