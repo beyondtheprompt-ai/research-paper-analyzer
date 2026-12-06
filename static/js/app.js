@@ -67,6 +67,9 @@
   const CIRCUMFERENCE = 2 * Math.PI * 78; // ~490.088
   let selectedFile = null;
   let pdfPreviewUrl = null;
+  let pageImageUrl = null;
+  let pageRequest = null;
+  let selectedEvidencePage = null;
   let activeUploadId = null;
   let currentAnalysis = 0;
   let analysisResults = null;
@@ -526,12 +529,85 @@
   });
 
   function clearPdfPreview() {
+    resetPageImage();
     if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
     pdfPreviewUrl = null;
     const link = document.getElementById("proofOpen");
     link.hidden = true;
     link.removeAttribute("href");
   }
+
+  function resetPageImage() {
+    if (pageRequest) pageRequest.abort();
+    pageRequest = null;
+    selectedEvidencePage = null;
+    if (pageImageUrl) URL.revokeObjectURL(pageImageUrl);
+    pageImageUrl = null;
+    document.getElementById("proofImage").removeAttribute("src");
+    document.getElementById("proofImageButton").hidden = true;
+    document.getElementById("proofPreviewMessage").hidden = true;
+    document.getElementById("proofStage").dataset.preview = "idle";
+    const dialog = document.getElementById("proofDialog");
+    if (dialog.open) dialog.close();
+    document.getElementById("proofDialogImage").removeAttribute("src");
+  }
+
+  async function loadPageImage(page) {
+    resetPageImage();
+    if (!activeUploadId) return;
+    const controller = new AbortController();
+    pageRequest = controller;
+    selectedEvidencePage = page;
+    const stage = document.getElementById("proofStage");
+    const message = document.getElementById("proofPreviewMessage");
+    const picture = document.getElementById("proofImage");
+    const button = document.getElementById("proofImageButton");
+    stage.dataset.preview = "loading";
+    message.textContent = "Rendering the original PDF page…";
+    message.hidden = false;
+    try {
+      const response = await fetch("/api/evidence-page/" + page, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({upload_id: activeUploadId}),
+        signal: controller.signal
+      });
+      if (!response.ok || !/^image\/png(?:;|$)/i.test(response.headers.get("content-type") || "")) {
+        throw new Error("Preview unavailable");
+      }
+      const blob = await response.blob();
+      if (controller !== pageRequest || controller.signal.aborted) return;
+      pageImageUrl = URL.createObjectURL(blob);
+      picture.src = pageImageUrl;
+      await picture.decode();
+      if (controller !== pageRequest || controller.signal.aborted) return;
+      // The verified passage below remains readable if images or motion are off.
+      picture.alt = "";
+      button.setAttribute("aria-label", "Enlarge PDF page " + page);
+      stage.dataset.preview = "ready";
+      message.hidden = true;
+      button.hidden = false;
+    } catch (_) {
+      if (controller !== pageRequest || controller.signal.aborted) return;
+      resetPageImage();
+      stage.dataset.preview = "error";
+      message.textContent = "Page preview is unavailable. You can still open the original PDF.";
+      message.hidden = false;
+    }
+  }
+
+  const pageDialog = document.getElementById("proofDialog");
+  document.getElementById("proofImageButton").addEventListener("click", function () {
+    if (!pageImageUrl || !selectedEvidencePage) return;
+    const image = document.getElementById("proofDialogImage");
+    document.getElementById("proofDialogTitle").textContent = "Original PDF · page " + selectedEvidencePage;
+    image.alt = "Original scanned view of PDF page " + selectedEvidencePage + ". The selected excerpt is shown in the source inspector.";
+    image.src = pageImageUrl;
+    pageDialog.showModal();
+  });
+  pageDialog.addEventListener("close", function () {
+    document.getElementById("proofDialogImage").removeAttribute("src");
+  });
 
   function inspectFinding(index, focus) {
     const findings = analysisResults && analysisResults.key_findings;
@@ -574,6 +650,8 @@
         {transform:"translate3d(12px,-9px,42px) rotateX(9deg) rotateY(-9deg) rotateZ(0)"}],
         {duration:460,easing:"cubic-bezier(.2,.8,.2,1)"});
     }
+    if (hasExcerpt) void loadPageImage(row.page);
+    else resetPageImage();
     if (focus) title.focus();
   }
 
@@ -722,7 +800,36 @@
     return html;
   }
 
+  function briefSnippet(value, fallback) {
+    if (typeof value !== "string") return fallback;
+    const text = value.replace(/\s+/g, " ").trim();
+    if (!text || /^n\/a\.?$/i.test(text)) return fallback;
+    if (text.length <= 225) return text;
+    const edge = text.lastIndexOf(" ", 225);
+    return text.slice(0, edge > 130 ? edge : 225) + "…";
+  }
+
+  document.querySelector(".reading-brief").addEventListener("click", function (event) {
+    const link = event.target.closest("[data-brief-section]");
+    if (!link) return;
+    activateSection(link.dataset.briefSection);
+    const heading = contentArea.querySelector(".content-panel.active h3");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  });
+
   function renderResults(r) {
+    document.getElementById("briefMethod").textContent = briefSnippet(r.methodology, "No methodology was extracted.");
+    document.getElementById("briefResult").textContent = briefSnippet(r.results_discussion, "No results were extracted.");
+    document.getElementById("briefLimits").textContent = briefSnippet(r.strengths_weaknesses && r.strengths_weaknesses.analysis, "No reviewer notes were produced.");
+    const totalFindings = Array.isArray(r.key_findings) ? r.key_findings.length : 0;
+    const located = (Array.isArray(r.finding_evidence) ? r.finding_evidence.slice(0, totalFindings) : []).filter(function (item) {
+      return item && item.status === "located";
+    }).length;
+    document.getElementById("briefCoverage").textContent = totalFindings ?
+      located + " of " + totalFindings + " findings have a located excerpt" : "No findings to verify";
+
     // Stats
     var info = r.doc_info || {};
     statPages.textContent = (info.page_count || 0) + " pages";
