@@ -1,0 +1,33 @@
+name: Apply verified Fieldnotes release
+on:
+  push:
+    branches: [euler/fieldnotes-verified-release-bundle]
+    paths: [.github/workflows/apply-verified-fieldnotes.yml]
+permissions: {}
+jobs:
+  apply:
+    if: github.repository == 'beyondtheprompt-ai/research-paper-analyzer' && github.actor == 'beyondtheprompt-ai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Apply the exact tested commit without force
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=refs/heads/euler/showcase-redesign-master
+          base=8a915b4a40acd9c7af3aa5581a5bb21d4ef3afe2
+          verified=e8ee526eff2413e0e83b9e3a46d105b71414fa9d
+          actual=$(git ls-remote --exit-code origin "$target" | cut -f1)
+          test "$actual" = "$base"
+          echo '85d8ca650615e530bcfefc0d853b4213cce318ea2ec2ae48a2801c71840d65a8  fieldnotes-release.bundle' | sha256sum -c -
+          git bundle verify fieldnotes-release.bundle
+          git fetch ./fieldnotes-release.bundle HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$verified"
+          test "$(git rev-parse FETCH_HEAD^)" = "$base"
+          git push origin "FETCH_HEAD:$target"
+          test "$(git ls-remote --exit-code origin "$target" | cut -f1)" = "$verified"
