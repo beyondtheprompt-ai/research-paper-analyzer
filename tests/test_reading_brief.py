@@ -100,6 +100,33 @@ class BriefUnitTests(unittest.TestCase):
         self.assertEqual(result["question"]["kind"],"author_aim")
         self.assertEqual(result["question"]["text"],AIM)
 
+    def test_numbered_prior_work_cannot_supply_own_findings(self):
+        # Fabricated paper with a literature table and later real-data test.
+        prior = "An earlier model achieved 87 percent accuracy on an interview benchmark."
+        real = "The vocabulary can represent 24 percent of annotated skills and has zero coverage for 40 percent of resumes on the independent corpus."
+        pages = ["1 Introduction\n" + AIM,
+                 "3 Literature review\n3.4 Interview evaluation\nFindings\n" + prior,
+                 "4 Methodology\nThe authors designed a separate validation run using annotated examples.",
+                 "7 Results\n7.1 Synthetic evaluation\nThe model achieved 98 percent accuracy on the synthetic benchmark.",
+                 "7.4.1 Validation on an independent corpus\n" + real]
+        rows, _ = collect(pages)
+        results = [e for e in rows if e.kind == "result"]
+        self.assertFalse(any(e.page == 2 for e in results))
+        self.assertEqual(results[0].page, 5)
+        self.assertEqual(results[0].excerpt, real)
+
+    def test_direct_measurement_ranks_above_privacy_screening_on_same_corpus(self):
+        privacy = "We measured residual direct identifiers in 10 percent of the primary corpus after redaction."
+        main = "On the primary corpus, the detector can represent 35 percent of annotated labels, with no coverage for 40 percent of reports."
+        pages = ["7 Results\n7.1 Validation on an independent corpus\n" + privacy, main]
+        records, _ = collect(pages)
+        self.assertEqual([r.excerpt for r in records if r.kind == "result"], [main, privacy])
+
+    def test_prior_attribution_inside_results_does_not_become_a_finding(self):
+        pages = ["Results\nAn earlier study achieved impressive performance on a separate benchmark. " + RESULT]
+        rows, _ = collect(pages)
+        self.assertEqual([r.excerpt for r in rows if r.kind == "result"], [RESULT])
+
     def test_results_that_point_to_unstated_conditions_are_not_candidate_findings(self):
         pages = ["Results\nThe runtime ordering reverses when the task runs on the GPU. "
                  "There, the new model is about 9% faster than the baseline. "
