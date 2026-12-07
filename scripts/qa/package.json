@@ -1,0 +1,7 @@
+{
+  "name":"fieldnotes-browser-qa",
+  "private":true,
+  "version":"1.0.0",
+  "scripts":{"verify":"node verify-brief.cjs && node verify-workbench.cjs"},
+  "devDependencies":{"playwright":"1.62.1"}
+}

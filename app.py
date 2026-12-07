@@ -1,34 +1,74 @@
 """Flask application entry point for Research Paper Analyzer."""
 
+import atexit
 import io
+import json
+import secrets
 import os
 import uuid
 import tempfile
+from threading import BoundedSemaphore
 import subprocess
 import sys
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import (
     Flask,
     render_template,
     request,
+    session,
     jsonify,
     Response,
     send_file,
+    send_from_directory,
     stream_with_context,
 )
 from dotenv import load_dotenv
+from nlp.model_provider import ModelUnavailable, provider_name, validate_provider
+from nlp.paper_store import PaperStore
 
 load_dotenv()
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB
+app.config.update(
+    MAX_CONTENT_LENGTH=25 * 1024 * 1024,
+    SECRET_KEY=os.getenv("RPA_SESSION_SECRET") or secrets.token_hex(32),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("RPA_SECURE_COOKIE") == "1",
+)
+_storage = tempfile.TemporaryDirectory(prefix="rpa-beta-")
+atexit.register(_storage.cleanup)
+papers = PaperStore(Path(_storage.name))
+papers.start_cleanup()
 
-EXPORT_DIR = os.path.join(os.path.dirname(__file__), "exports")
-os.makedirs(EXPORT_DIR, exist_ok=True)
 
-# In-memory store for the latest analysis results (single-user, one at a time)
-_active_upload: tuple[str, str] | None = None  # opaque ID, PDF path
-_active_analysis: tuple[str, dict] | None = None  # opaque ID, results
+def _owner():
+    if "paper_session" not in session:
+        session["paper_session"] = uuid.uuid4().hex
+    return session["paper_session"]
+
+
+@app.before_request
+def require_same_origin():
+    origin = request.headers.get("Origin")
+    if (request.path.startswith("/api/") and origin
+            and urlsplit(origin).netloc != request.host):
+        return jsonify({"error": "Please use the analyzer from this site."}), 403
+
+
+@app.after_request
+def private_response(response):
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    return jsonify({"error": "The upload exceeds the 25 MB request limit."}), 413
 
 
 # ---------------------------------------------------------------------------
@@ -63,19 +103,15 @@ def ensure_models():
         print("[models] Downloading NLTK stopwords...")
         nltk.download("stopwords", quiet=True)
 
-    # Ollama
-    try:
-        import ollama
-        response = ollama.list()
-        names = [m.model for m in response.models]
-        if any("llama3.1" in n for n in names):
-            print("[models] Ollama llama3.1:8b: ready")
-        else:
-            print("[models] WARNING: llama3.1:8b not found.")
-            print("[models] Run: ollama pull llama3.1:8b")
-    except Exception as e:
-        print(f"[models] WARNING: Ollama is not running ({e}).")
-        print("[models] Start it with: ollama serve")
+    if provider_name() == "ollama":
+        try:
+            import ollama
+            client = ollama.Client(timeout=5)
+            client.list()
+        except Exception:
+            print("[models] Ollama is not running. Start it before analysis.")
+    else:
+        validate_provider()
 
     print("[models] All checks complete.\n")
 
@@ -84,140 +120,270 @@ def ensure_models():
 # Routes
 # ---------------------------------------------------------------------------
 
-@app.route("/")
+@app.get("/")
 def index():
-    return render_template("index.html")
+    _owner()
+    try:
+        mode = provider_name()
+    except ModelUnavailable:
+        mode = "unavailable"
+    return render_template("index.html", hosted_analysis=(mode != "ollama"), analysis_path="/api/brief",
+                           model_provider={"groq":"Groq","cloudflare":"Cloudflare Workers AI"}.get(mode,"the configured model provider"))
 
 
-@app.route("/api/upload", methods=["POST"])
+def _body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+@app.post("/api/upload")
 def upload():
-    global _active_upload
+    from fitz import open as open_pdf
 
-    if "file" not in request.files:
-        return jsonify({"error": "No file provided."}), 400
+    try:
+        validate_provider()
+    except ModelUnavailable as exc:
+        return jsonify({"error": str(exc)}), 503
+    if provider_name() != "ollama" and request.form.get("provider_consent") != "1":
+        return jsonify({"error": "Confirm hosted text processing before uploading."}), 400
+    file = request.files.get("file")
+    if not file or not file.filename or not file.filename.lower().endswith(".pdf"):
+        return jsonify({"error": "Choose a PDF file."}), 400
+    if not file.stream.read(5).startswith(b"%PDF-"):
+        return jsonify({"error": "This file is not a readable PDF."}), 415
+    file.stream.seek(0)
+    path = papers.root / (uuid.uuid4().hex + ".pdf")
+    try:
+        file.save(path)
+        with open_pdf(path) as document:
+            if (not document.is_pdf or document.needs_pass
+                    or not 1 <= len(document) <= 80):
+                path.unlink(missing_ok=True)
+                return jsonify({"error": "Use an unlocked PDF with 1–80 pages."}), 422
+    except (OSError, RuntimeError, ValueError):
+        path.unlink(missing_ok=True)
+        return jsonify({"error": "This PDF could not be read."}), 422
+    key = papers.add(_owner(), path)
+    if not key:
+        path.unlink(missing_ok=True)
+        return jsonify({"error": "The workspace is full. Delete an old paper or try again later."}), 429
+    return jsonify({"filename": file.filename, "upload_id": key, "ttl_minutes": papers.ttl // 60})
 
-    file = request.files["file"]
-    if not file.filename:
-        return jsonify({"error": "Empty filename."}), 400
-    if not file.filename.lower().endswith(".pdf"):
-        return jsonify({"error": "Only PDF files are accepted."}), 400
 
-    # Save to a temp file
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
-    file.save(tmp.name)
-    tmp.close()
-    upload_id = uuid.uuid4().hex
-    _active_upload = upload_id, tmp.name
-
-    return jsonify({
-        "message": "File uploaded successfully.",
-        "filename": file.filename,
-        "upload_id": upload_id,
-    })
-
-
-@app.route("/api/analyze", methods=["POST"])
+@app.post("/api/analyze")
 def analyze():
-    global _active_analysis
-
-    upload_id, pdf_path = _active_upload or (None, None)
-    payload = request.get_json(silent=True) or {}
-    if not isinstance(payload, dict):
-        return jsonify({"error": "Invalid request."}), 400
-    requested_id = payload.get("upload_id")
-    if requested_id and requested_id != upload_id:
-        return jsonify({"error": "The active document changed. Please reselect and upload your PDF."}), 409
-    if not pdf_path or not os.path.exists(pdf_path):
-        return jsonify({"error": "No PDF uploaded. Please upload a file first."}), 400
-
-    from nlp.analyzer import analyze_paper
+    data = _body()
+    key = data.get("upload_id")
+    owner = _owner()
+    if not papers.get(owner, key):
+        return jsonify({"error": "This paper is unavailable or expired. Upload it again."}), 404
+    try:
+        validate_provider()
+    except ModelUnavailable as exc:
+        return jsonify({"error": str(exc)}), 503
+    item = papers.begin(owner, key)
+    if not item:
+        return jsonify({"error": "Analysis is busy. Try again in a moment."}), 429
 
     def generate():
-        global _active_analysis
-        import json
-        for event in analyze_paper(pdf_path):
-            # Capture the final results
-            try:
-                payload = json.loads(event.replace("data: ", "", 1).strip())
-                if "results" in payload:
-                    _active_analysis = upload_id, payload["results"]
-            except (json.JSONDecodeError, ValueError):
-                pass
-            yield event
+        result = None
+        try:
+            from nlp.analyzer import analyze_paper
+            for event in analyze_paper(str(item.path)):
+                try:
+                    payload = json.loads(event.removeprefix("data: ").strip())
+                    if "results" in payload:
+                        result = payload["results"]
+                        # Publish the result before a browser requests an evidence page.
+                        papers.finish(item, result)
+                except (ValueError, AttributeError, TypeError):
+                    pass
+                yield event
+        except Exception:
+            yield ("data: " + json.dumps({
+                "step": 12, "total": 12, "label": "Analysis could not finish",
+                "data": {"error": "Analysis is temporarily unavailable. Please try again."},
+            }) + "\n\n")
+        finally:
+            if result is None:
+                papers.finish(item, None)
 
-    return Response(
-        stream_with_context(generate()),
-        mimetype="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return Response(stream_with_context(generate()), mimetype="text/event-stream",
+                    headers={"X-Accel-Buffering": "no"})
+
+
+_workbench_slots = BoundedSemaphore(1)
+_WORKBENCH = Path(__file__).with_name("static") / "workbench"
+
+
+@app.get("/workbench/")
+def workbench_index():
+    if not (_WORKBENCH / "index.html").is_file():
+        return "Workbench assets unavailable.", 404
+    try:
+        mode = provider_name()
+        validate_provider()
+        enabled = os.getenv("RPA_WORKBENCH_AI") == "1"
+    except ModelUnavailable:
+        mode, enabled = "", False
+    html = (_WORKBENCH / "index.html").read_text(encoding="utf-8")
+    if enabled:
+        # Only a server-owned allowlist can choose the displayed destination.
+        display = {"ollama": "local Ollama", "groq": "Groq", "cloudflare": "Cloudflare Workers AI"}[mode]
+        html = html.replace("</head>", f'<meta name="fieldnotes-ai-brief" content="{display}"></head>', 1)
+    return Response(html, mimetype="text/html", headers={"Cache-Control":"private, no-store",
+                                                         "X-Content-Type-Options":"nosniff"})
+
+
+@app.get("/workbench/<path:asset>")
+def workbench_asset(asset):
+    return send_from_directory(_WORKBENCH, asset)
+
+
+@app.post("/api/workbench/brief")
+def workbench_brief():
+    from nlp.brief import build_brief
+
+    if os.getenv("RPA_WORKBENCH_AI") != "1":
+        return jsonify({"error": "Live brief generation is not enabled."}), 404
+    if not request.is_json or not request.content_length or request.content_length > 540_000:
+        return jsonify({"error": "The extracted text is too large or unreadable."}), 413
+    payload = _body()
+    if payload.get("consent") is not True:
+        return jsonify({"error": "Opt in before requesting model analysis."}), 400
+    pages = payload.get("pages")
+    if (not isinstance(pages, list) or not 1 <= len(pages) <= 100
+            or any(not isinstance(page, str) for page in pages)
+            or sum(map(len, pages)) > 450_000):
+        return jsonify({"error": "Use 1–100 pages and up to 450,000 characters of extracted text."}), 422
+    try:
+        validate_provider()
+    except ModelUnavailable as exc:
+        return jsonify({"error": str(exc)}), 503
+    if not _workbench_slots.acquire(blocking=False):
+        return jsonify({"error": "A brief is being checked. Try again shortly."}), 429
+    try:
+        return jsonify(build_brief(pages))
+    except ModelUnavailable:
+        return jsonify({"error": "The model is unavailable. No AI brief was generated."}), 503
+    finally:
+        _workbench_slots.release()
+
+
+def _brief_payload(doc_info, brief):
+    findings = brief["findings"]
+    ev = [{"status": "located", "page": f["source"]["page"], "excerpt": f["source"]["excerpt"]} for f in findings]
+    question = brief.get("question")
+    notes = []
+    for f in findings:
+        line = f["finding"] + " (PDF page " + str(f["source"]["page"]) + ")."
+        line += "\nWhy it matters (interpretation): " + f["why"]
+        if f.get("limit_source"):
+            line += "\nWhat it does not establish: " + f["limit"] + " (PDF page " + str(f["limit_source"]["page"]) + ")."
+        notes.append(line)
+    summary = ("Study question: " + question["text"] + "\n\n" if question else "") + "\n\n".join(notes)
+    if brief.get("note"):
+        summary += "\n\n" + brief["note"]
+    return {
+        "reading_brief": brief,
+        "doc_info": {k: doc_info[k] for k in ("page_count", "word_count", "reading_time_min")},
+        "summary": summary.strip() or "No model-verified findings.",
+        "key_findings": [f["finding"] for f in findings],
+        "finding_evidence": ev,
+    }
+
+
+@app.post("/api/brief")
+def reading_brief():
+    from nlp.brief import build_brief
+    from nlp.extractor import extract_text_from_pdf
+
+    owner = _owner()
+    key = _body().get("upload_id")
+    if not papers.get(owner, key):
+        return jsonify({"error": "This paper is unavailable or expired. Upload it again."}), 404
+    try:
+        validate_provider()
+    except ModelUnavailable as exc:
+        return jsonify({"error": str(exc)}), 503
+    item = papers.begin(owner, key)
+    if not item:
+        return jsonify({"error": "Analysis is busy. Try again in a moment."}), 429
+
+    def event(step, label, **data):
+        return "data: " + json.dumps({"step": step, "total": 3, "label": label, **data}) + "\n\n"
+
+    def generate():
+        result = None
+        try:
+            yield event(1, "Reading the paper page by page")
+            info = extract_text_from_pdf(str(item.path))
+            yield event(2, "Checking candidate findings against the paper")
+            brief = build_brief(info["page_text"])
+            result = _brief_payload(info, brief)
+            papers.finish(item, result)
+            yield event(3, "Reading brief ready", results=result)
+        except ModelUnavailable:
+            yield event(3, "Model unavailable", data={"error": "The model could not be reached. No AI brief was generated."})
+        except Exception:
+            yield event(3, "Brief unavailable", data={"error": "The paper could not be processed. No AI brief was generated."})
+        finally:
+            if result is None:
+                papers.finish(item, None)
+
+    return Response(stream_with_context(generate()), mimetype="text/event-stream",
+                    headers={"X-Accel-Buffering": "no"})
 
 
 @app.post("/api/evidence-page/<int:page_number>")
 def evidence_page(page_number):
-    """Return only a page linked to a verified excerpt in the active analysis."""
     from nlp.evidence import render_evidence_page
 
-    body = request.get_json(silent=True)
-    active = _active_upload
-    analysis = _active_analysis
-    if not isinstance(body, dict) or not active or not analysis:
+    item = papers.get(_owner(), _body().get("upload_id"))
+    if not item or not item.result:
         return jsonify({"error": "No current source preview is available."}), 404
-    upload_id, path = active
-    result_id, result = analysis
-    if body.get("upload_id") != upload_id or result_id != upload_id:
-        return jsonify({"error": "The active paper changed. Reanalyze this document."}), 409
-    pages = {item.get("page") for item in result.get("finding_evidence", [])
-             if item.get("status") == "located"}
+    pages = {entry.get("page") for entry in item.result.get("finding_evidence", [])
+             if entry.get("status") == "located"}
     if page_number < 1 or page_number not in pages:
         return jsonify({"error": "No verified excerpt was found for this page."}), 404
     try:
-        png = render_evidence_page(path, page_number)
+        png = render_evidence_page(str(item.path), page_number)
     except (ValueError, OSError, RuntimeError):
-        return jsonify({"error": "The page preview is unavailable. Open the original PDF instead."}), 422
-    response = send_file(io.BytesIO(png), mimetype="image/png", conditional=False)
-    response.headers["Cache-Control"] = "private, no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+        return jsonify({"error": "Open the original PDF instead."}), 422
+    return send_file(io.BytesIO(png), mimetype="image/png", conditional=False)
 
 
-@app.route("/api/export", methods=["POST"])
+@app.post("/api/export")
 def export_pdf():
-    analysis = _active_analysis
-    if not analysis:
-        return jsonify({"error": "No analysis results available."}), 400
-
-    result_id, results = analysis
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data, dict):
-        return jsonify({"error": "Invalid export request."}), 400
-    if data.get("upload_id") and data["upload_id"] != result_id:
-        return jsonify({"error": "The active analysis changed. Analyze this PDF again before exporting."}), 409
-    sections = data.get("sections", [])
-    if not sections:
-        return jsonify({"error": "No sections selected for export."}), 400
-
-    export_id = str(uuid.uuid4())
-    export_path = os.path.join(EXPORT_DIR, f"{export_id}.pdf")
-
+    data = _body()
+    item = papers.get(_owner(), data.get("upload_id"))
+    if not item or not item.result:
+        return jsonify({"error": "No analysis results available for this paper."}), 404
+    sections = data.get("sections")
+    if (not isinstance(sections, list) or not 1 <= len(sections) <= len(SECTION_TITLES)
+            or any(not isinstance(section, str) or section not in SECTION_TITLES
+                   for section in sections)):
+        return jsonify({"error": "Select at least one valid report section."}), 400
+    # No public export URL or retained export file.
     try:
-        _build_export_pdf(results, sections, export_path)
-    except Exception as e:
-        return jsonify({"error": f"PDF generation failed: {e}"}), 500
+        with tempfile.TemporaryDirectory(dir=papers.root) as workspace:
+            export_path = Path(workspace) / "analysis.pdf"
+            _build_export_pdf(item.result, list(dict.fromkeys(sections)), str(export_path))
+            result = export_path.read_bytes()
+    except Exception:
+        return jsonify({"error": "The report could not be exported. Try again."}), 500
+    return send_file(io.BytesIO(result), as_attachment=True, mimetype="application/pdf",
+                     download_name="analysis-report.pdf", conditional=False)
 
-    return jsonify({"export_id": export_id})
 
-
-@app.route("/api/export/download/<export_id>")
-def download_export(export_id):
-    # Sanitize export_id to prevent path traversal
-    safe_id = os.path.basename(export_id)
-    path = os.path.join(EXPORT_DIR, f"{safe_id}.pdf")
-    if not os.path.exists(path):
-        return jsonify({"error": "Export not found."}), 404
-    return send_file(path, as_attachment=True, download_name="analysis-report.pdf")
+@app.post("/api/paper/delete")
+def delete_paper():
+    outcome = papers.delete(_owner(), _body().get("upload_id"))
+    if outcome == "busy":
+        return jsonify({"error": "This paper is still being analyzed. Try again shortly."}), 409
+    if outcome != "deleted":
+        return jsonify({"error": "This paper is unavailable or expired."}), 404
+    return "", 204
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +507,12 @@ def _build_export_pdf(results: dict, sections: list[str], output_path: str):
 
         elif section_key == "key_findings":
             for i, finding in enumerate(results.get("key_findings", []), 1):
-                pdf.multi_cell(0, 6, f"{i}. " + _clean(finding))
+                pdf.multi_cell(0, 6, f"{i}. " + _clean(finding), new_x="LMARGIN", new_y="NEXT")
+                rows = results.get("finding_evidence", [])
+                if i <= len(rows) and rows[i-1].get("status") == "located":
+                    src = rows[i-1]
+                    pdf.multi_cell(0, 5, f"Source: PDF page {src['page']}. " + _clean(src["excerpt"]),
+                                   new_x="LMARGIN", new_y="NEXT")
                 pdf.ln(1)
 
         elif section_key == "keywords":
@@ -411,4 +582,4 @@ def _build_export_pdf(results: dict, sections: list[str], output_path: str):
 if __name__ == "__main__":
     ensure_models()
     print("Starting Research Paper Analyzer on http://127.0.0.1:5000\n")
-    app.run(debug=True, threaded=True, port=5000)
+    app.run(debug=False, threaded=True, port=5000)

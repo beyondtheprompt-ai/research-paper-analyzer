@@ -5,33 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Research Paper Analyzer</title>
 
-  <!-- Tailwind CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      // Use [data-theme="dark"] instead of .dark class so the existing JS works unchanged
-      darkMode: ['selector', '[data-theme="dark"]'],
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
-          },
-          colors: {
-            brand: { 50:'#EEF2FF', 100:'#E0E7FF', 200:'#C7D2FE', 500:'#6366F1', 600:'#4F46E5', 700:'#4338CA', 900:'#312E81' }
-          }
-        }
-      }
-    }
-  </script>
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <meta name="description" content="Fieldnotes is a research reading desk for tracing PDF findings back to exact source excerpts.">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/fieldnotes-utilities.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/observatory.css') }}">
 </head>
 
-<body class="field-desk h-screen flex overflow-hidden bg-slate-50 dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-100 antialiased transition-colors duration-200">
+<body data-fieldnotes-state="upload" data-analysis-path="{{ analysis_path|default('/api/analyze') }}" data-hosted-analysis="{{ 'true' if hosted_analysis else 'false' }}" class="field-desk h-screen flex overflow-hidden bg-slate-50 dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-100 antialiased transition-colors duration-200">
 
   <!-- Reading Progress Bar -->
   <div id="readingProgressBar" class="reading-progress"></div>
@@ -151,7 +131,7 @@
     <header id="siteHeader" class="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700/60 flex items-center justify-between px-8 flex-shrink-0 sticky top-0 z-20 transition-colors duration-200">
       <div>
         <h1 class="font-semibold text-slate-900 dark:text-slate-100 text-[15px] leading-tight">Research Paper Analyzer</h1>
-        <p class="field-meta" id="heroTagline">Local research workspace</p>
+        <p class="field-meta" id="heroTagline">{{ "Hosted analysis beta" if hosted_analysis else "Local research workspace" }}</p>
       </div>
 
       <div class="flex items-center gap-2">
@@ -162,7 +142,7 @@
 
         <div class="w-px h-6 bg-slate-200 dark:bg-slate-700 mx-1"></div>
 
-        <p class="field-mode"><span aria-hidden="true"></span> Local workspace</p>
+        <p class="field-mode"><span aria-hidden="true"></span> {{ "Hosted beta" if hosted_analysis else "Local workspace" }}</p>
       </div>
     </header>
 
@@ -172,20 +152,42 @@
     <main id="reader-workspace" class="field-main flex-1 overflow-y-auto">
 
       <!-- ==================== UPLOAD STATE ==================== -->
-      <section id="stateUpload" class="flex items-center justify-center min-h-[calc(100vh-4rem)] p-8">
-        <div class="intake">
-          <div class="intake-story">
-            <p class="field-kicker"><span></span> FIELDNOTES / RESEARCH WORKSPACE</p>
-            <h2>Read the evidence,<br><em>not just the abstract.</em></h2>
-            <p>Turn a dense PDF into a structured reading session. Review findings alongside the original page whenever an exact source excerpt can be located.</p>
-            <ol class="workflow-line" aria-label="Workflow">
-              <li><b>01</b> Open a paper</li><li><b>02</b> Review findings</li><li><b>03</b> Check the source</li>
-            </ol>
-          </div>
-          <div class="intake-panel">
+      <section id="stateUpload">
+        <div class="observatory" id="fieldnotes-atlas"><header class="mast shell"><div class="brand"><svg width="25" height="25" viewBox="0 0 26 26" fill="none" aria-hidden="true"><path d="M5 4h10l5 5v13H5zM15 4v6h5M9 14h8m-8 4h5" stroke="currentColor" stroke-width="1.5"/></svg>Fieldnotes</div><nav aria-label="Fieldnotes"><a class="map-help" href="#how-it-works">How the map works</a><a class="open-paper" href="#paper-intake">Open a paper ↗</a></nav></header>
+
+<div class="scroll-track" id="obs-track"><section class="hero shell" aria-labelledby="obs-title">
+<div class="intro"><p class="kicker">Research Paper Analyzer</p><h1 id="obs-title">Follow the evidence.</h1><p>Unfold a paper into a map of what it found, how it got there, and where the evidence stops.</p><div class="actions"><button class="primary" id="toggle" type="button" aria-controls="evidence-map" aria-expanded="false"><span>Show the evidence map</span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10m-4-4 4 4 4-4" stroke="currentColor" stroke-width="1.4"/></svg></button><a class="secondary" href="#paper-intake">Open a paper</a></div><small class="caption"><span id="scroll-hint">Scroll to unfold · scroll back to refold</span><br>Illustrative paper · interactive preview</small>
+<noscript><style>#toggle,#scroll-hint{display:none}</style><p>The sample describes its methods on page 1 and its results on page 2. Enable JavaScript to try the unfolding map.</p></noscript></div>
+<div class="console">
+<div class="instrument"><span>Fieldnotes / Evidence Observatory</span><span id="mode">Paper view</span></div>
+<div class="scene" id="scene" data-open="false">
+<svg class="rulers" viewBox="0 0 600 360" preserveAspectRatio="none" aria-hidden="true"><path d="M22 30h20m-10-10v20m526-10h20m-10-10v20M22 330h20m-10-10v20m526-10h20m-10-10v20" fill="none" stroke="currentColor"/></svg>
+<div class="paper back" aria-hidden="true"></div><div class="paper mid" aria-hidden="true"></div><div class="paper front" aria-hidden="true"><small>FIELD STUDY / 01</small><h2>Calibrating crop forecasts.</h2><div class="copy"></div><b>ILLUSTRATIVE PAPER</b><span class="hinge"></span></div>
+<div class="map" id="evidence-map" inert>
+<svg viewBox="0 0 600 360" preserveAspectRatio="none" aria-hidden="true"><path class="wires" pathLength="1" d="M218 180H264Q284 180 284 160V92Q284 72 304 72H337"/><path class="wires" pathLength="1" d="M218 180H337"/><path class="wires" pathLength="1" d="M218 180H264Q284 180 284 200V268Q284 288 304 288H337"/><circle class="port" cx="279" cy="180" r="3"/></svg>
+<button class="node one" type="button" data-source="method" aria-pressed="false"><strong>Method</strong><small>p. 01 · Four methods</small></button>
+<button class="node two" type="button" data-source="result" aria-pressed="false"><strong>Finding</strong><small>p. 02 · 18% lower error</small></button>
+<button class="node three" type="button" data-source="limit" aria-pressed="false"><strong>Scope limit</strong><small>Study note · Pages 1 and 2</small></button>
+</div></div>
+<div class="progress" aria-hidden="true"><i></i></div>
+<div class="readout" aria-live="polite" aria-atomic="true"><div class="code" id="source-label">SAMPLE PAPER</div><p id="source-text">Scroll to see the paper unfold into methods, findings and limitations.</p></div>
+</div>
+</section></div>
+<section class="method shell" id="how-it-works"><h2>Each link has a job.</h2><div class="obs-method-inner"><p>The links point to passages in a paper. They don’t imply cause and effect. The full analyzer can link to an exact excerpt when it locates one; ambiguous or missing sources should be flagged, not guessed.</p><details><summary>What this preview includes</summary><p>The hero uses an illustrative paper. The PDF workspace below analyzes the paper you choose using its configured model. The 3D paper and map are drawn with CSS and SVG. The animation follows your scroll position in both directions. The button opens the map without scrolling when reduced motion is on.</p></details></div></section>
+</div>
+        <div class="intake-entry">
+          <div class="intake">
+            <div class="intake-story">
+              <p class="field-kicker"><span></span> FIELDNOTES / START READING</p>
+              <h2>Bring a paper.<br><em>Leave with evidence.</em></h2>
+              <p>Review the methods, findings and limits. Open a source page when Fieldnotes locates a unique match for the excerpt.</p>
+              <a class="intake-back" href="#fieldnotes-atlas">Back to the walkthrough ↑</a>
+            </div>
+          <div class="intake-panel" id="paper-intake" tabindex="-1" aria-labelledby="intake-title">
             <p class="field-kicker">01 / DOCUMENT INTAKE</p>
-            <h3>Open a research paper</h3>
-            <p>PDF only · up to 25 MB</p>
+            <h3 id="intake-title">Open a research paper</h3>
+            <p>PDF only · up to 25 MB and 80 pages</p>
+            <a class="sample-open" href="{{ url_for('static', filename='examples/crop-forecast-sample.pdf') }}" download>Download the sample PDF</a>
           <!-- Upload card -->
           <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-sm p-6 transition-colors duration-200">
 
@@ -234,14 +236,22 @@
             <!-- Error -->
             <div id="uploadError" role="alert" hidden class="mt-3 px-4 py-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-lg text-sm text-red-600 dark:text-red-400 font-medium"></div>
 
+            {% if hosted_analysis %}
+            <label class="privacy-check">
+              <input type="checkbox" id="providerConsent">
+              <span>Allow selected excerpts from this PDF to be processed by {{ model_provider|default("the configured model provider") }}. Do not upload confidential or unpublished work without permission.</span>
+            </label>
+            {% endif %}
+
             <!-- Analyze -->
             <button id="analyzeBtn" class="btn--ripple mt-4 w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm shadow-brand-200 dark:shadow-none" disabled>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-              Analyze Paper
+              Build reading brief
             </button>
           </div>
 
           </div>
+        </div>
         </div>
       </section>
 
@@ -296,10 +306,13 @@
             <h2 class="field-result-title" id="activePaperTitle">Paper analysis</h2>
             <p class="text-xs text-slate-400 dark:text-slate-500 mt-0.5">Analysis complete</p>
           </div>
+          <div class="reading-actions">
+          <button id="deletePaper" type="button" class="proof-button">Remove paper</button>
           <button id="exportBtn" class="btn--ripple flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition-colors shadow-sm shadow-brand-200 dark:shadow-none">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Export PDF
           </button>
+          </div>
         </div>
 
         <!-- Stat cards -->
@@ -339,6 +352,13 @@
 
         </div>
 
+        <section class="verified-brief" id="verifiedBrief" aria-labelledby="verifiedBriefTitle" hidden>
+          <header><p class="field-kicker">FIELDNOTES / START HERE</p><h3 id="verifiedBriefTitle" tabindex="-1">What matters in this paper</h3>
+            <p class="verified-coverage" id="verifiedCoverage"></p>
+          </header>
+          <div id="verifiedBriefContent"></div>
+          <p class="verified-caution">Quotes are tied to physical PDF pages. The model checks whether they support the finding, but it can be wrong. Read the original before relying on a claim.</p>
+        </section>
         <section class="reading-brief" aria-labelledby="brief-title">
           <div class="brief-header">
             <div><p class="field-kicker">READING BRIEF / START HERE</p><h3 id="brief-title">Three things to check</h3></div>
@@ -450,7 +470,12 @@
                 <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2.5" hidden><polyline points="20 6 9 17 4 12"/></svg>
               </button>
             </div>
+            <div class="finding-filters">
+              <label><input type="checkbox" id="verifiedOnly"> Only show findings with a located excerpt</label>
+              <p id="findingCount" role="status"></p>
+            </div>
             <div class="p-6" id="findingsText"></div>
+            <p class="finding-filter-empty" id="noVerifiedFindings" hidden>No findings have a unique page match. Switch the filter off to see all findings.</p>
           </div>
 
           <!-- Model Evaluation -->
@@ -594,6 +619,15 @@
     <img id="proofDialogImage" alt="">
   </dialog>
 
+  <dialog id="deleteDialog" class="proof-dialog delete-dialog" aria-labelledby="deleteDialogTitle">
+    <div class="proof-dialog-bar"><h2 id="deleteDialogTitle">Remove this paper?</h2></div>
+    <div class="delete-dialog-content">
+      <p>This removes the server’s copy of the PDF and the analysis from this workspace, not the file on your device.</p>
+      <form method="dialog"><button type="submit">Keep paper</button></form>
+      <button type="button" id="deleteConfirm">Remove PDF and analysis</button>
+    </div>
+  </dialog>
+
   <!-- Toast -->
   <div id="toastContainer" class="fixed bottom-6 right-6 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
@@ -603,6 +637,7 @@
     <div class="bottom-sheet__tabs" id="bottomSheetTabs"></div>
   </div>
 
-  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/observatory.js') }}" defer></script>
 </body>
 </html>

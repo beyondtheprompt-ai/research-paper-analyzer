@@ -1037,3 +1037,16 @@
 .proof-header {padding-bottom:.55rem}
 .proof-detail {padding-top:.4rem}
 .proof-page-image img {max-height:13rem}
+.privacy-check {display:flex;align-items:flex-start;gap:.6rem;margin-top:.85rem;padding:.65rem;border:1px solid var(--desk-rule);font-size:.76rem;line-height:1.45;color:var(--desk-ink)}
+.privacy-check input,.finding-filters input {margin-top:.2rem;accent-color:var(--desk-accent);min-width:1rem;min-height:1rem}
+.finding-filters {padding:.65rem clamp(.8rem,2vw,1.5rem);display:flex;justify-content:space-between;gap:.5rem;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--desk-rule)}
+.finding-filters label {display:flex;align-items:center;gap:.4rem;color:var(--desk-ink);font-size:.76rem}
+.finding-filters p {font:600 .66rem 'JetBrains Mono',monospace;color:var(--desk-muted)}
+.finding-filter-empty {padding:0 1.2rem 1.1rem;color:var(--desk-muted);font-size:.8rem}
+.reading-actions {display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;justify-content:flex-end}
+.reading-actions>.proof-button {margin-top:0}
+.delete-dialog {max-width:28rem}
+.delete-dialog-content {padding:1rem;display:flex;gap:.5rem;flex-wrap:wrap}
+.delete-dialog-content p {width:100%;font-size:.85rem;line-height:1.5;color:var(--desk-muted)}
+.delete-dialog-content button {padding:.4rem .6rem;border:1px solid var(--desk-rule);min-height:40px;font-size:.8rem}
+.delete-dialog-content>button {background:#8b392c;color:white;border:0}

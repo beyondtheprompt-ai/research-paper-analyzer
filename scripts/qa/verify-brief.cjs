@@ -1,0 +1,33 @@
+const pw=require('playwright');
+const assert=require('node:assert/strict');
+(async()=>{const browser=await pw.chromium.launch(process.env.PW_CHROMIUM ? {executablePath:process.env.PW_CHROMIUM} : {});
+for(const [width,height,reducedMotion] of [[1440,900,'no-preference'],[390,844,'reduce']]){
+const p=await browser.newPage({viewport:{width,height},reducedMotion});const errors=[];
+p.on('pageerror',e=>errors.push(e.message));
+await p.goto('http://127.0.0.1:5218/');
+await p.locator('#fileInput').setInputFiles(process.env.FIELDNOTES_QA_PDF || __dirname+'/brief-fixture.pdf');
+const go=p.getByRole('button',{name:'Build reading brief'});
+assert.equal(await go.isEnabled(),false,'Hosted consent gate');
+await p.locator('#providerConsent').check();
+await go.click();
+await p.getByRole('heading',{name:'What matters in this paper'}).waitFor({timeout:10000});
+const node=p.locator('#verifiedBrief');
+assert.match(await node.innerText(),/18 percent/);
+assert.match(await node.innerText(),/Why it matters \(interpretation\)/);
+assert.match(await node.innerText(),/does not establish a benefit in other regions/);
+assert.match(await node.innerText(),/17 of 17 pages provided readable text/);
+await node.getByRole('button',{name:'Inspect original page 17'}).click();
+await p.getByRole('button',{name:'Enlarge PDF page 17'}).waitFor({timeout:8000});
+assert.match(await p.locator('#proofOpen').getAttribute('href'),/#page=17$/);
+await p.getByRole('button',{name:'Export PDF',exact:true}).click();
+const download=p.waitForEvent('download');
+await p.getByRole('button',{name:'Download PDF',exact:true}).click();
+assert.equal((await download).suggestedFilename(),'analysis-report.pdf');
+await p.getByRole('button',{name:'Remove paper',exact:true}).click();
+await p.getByRole('button',{name:'Remove PDF and analysis',exact:true}).click();
+await p.getByRole('heading',{name:'Follow the evidence.'}).waitFor();
+assert.equal(await node.isVisible(),false);
+assert.deepEqual(errors,[]);
+console.log(width,'PASS: consent, late-page brief, exact image/link, export and deletion (fixture model)');
+await p.close();}
+await browser.close();})().catch(e=>{console.error(e);process.exit(1)});

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import traceback
+from .model_provider import ModelUnavailable
 from typing import Generator
 
 import spacy
@@ -54,10 +54,10 @@ def analyze_paper(pdf_path: str) -> Generator[str, None, None]:
 
     The final event has step == total and contains the complete results dict.
     """
-    nlp = _get_nlp()
     results: dict = {}
 
     try:
+        nlp = _get_nlp()
         # Step 1: Text extraction
         yield _progress(1, "Extracting text from PDF...")
         doc_info = extract_text_from_pdf(pdf_path)
@@ -132,6 +132,8 @@ def analyze_paper(pdf_path: str) -> Generator[str, None, None]:
         # Final event – complete results
         yield f"data: {json.dumps({'step': TOTAL_STEPS, 'total': TOTAL_STEPS, 'label': 'Analysis complete!', 'results': results})}\n\n"
 
+    except ModelUnavailable as exc:
+        yield _progress(TOTAL_STEPS, "Analysis could not finish", {"error": str(exc)})
     except Exception:
-        tb = traceback.format_exc()
-        yield f"data: {json.dumps({'step': TOTAL_STEPS, 'total': TOTAL_STEPS, 'label': 'Analysis failed', 'data': {'error': str(tb)}})}\n\n"
+        yield _progress(TOTAL_STEPS, "Analysis could not finish",
+                        {"error": "The paper could not be processed. Try a readable PDF."})

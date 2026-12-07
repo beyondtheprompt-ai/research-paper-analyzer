@@ -2,10 +2,14 @@
 
 import fitz  # PyMuPDF
 import math
+import time
 
 # pytesseract / PIL imported lazily so the app still starts if Tesseract is not installed.
 
 MIN_TEXT_LENGTH = 100  # characters – below this we assume scanned PDF
+OCR_MAX_PAGES = 8
+OCR_MAX_EDGE = 2100
+OCR_MAX_TOTAL_SECONDS = 25
 
 
 def extract_text_from_pdf(pdf_path: str) -> dict:
@@ -47,12 +51,23 @@ def _ocr_extract_pages(doc: fitz.Document) -> list[str]:
     except ImportError:
         return []
 
-    ocr_pages: list[str] = []
-    for page in doc:
-        # Render page to image at 300 DPI
-        pix = page.get_pixmap(dpi=300)
-        img = Image.open(io.BytesIO(pix.tobytes("png")))
-        text = pytesseract.image_to_string(img)
-        ocr_pages.append(text)
-
+    ocr_pages = [""] * len(doc)
+    deadline = time.monotonic() + OCR_MAX_TOTAL_SECONDS
+    for i, page in enumerate(doc):
+        remain = deadline - time.monotonic()
+        if i >= OCR_MAX_PAGES or remain <= 0.5:
+            break
+        try:
+            edge = max(page.rect.width, page.rect.height)
+            if edge <= 0:
+                continue
+            scale = min(3.0, OCR_MAX_EDGE / edge)
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False, annots=False)
+            with Image.open(io.BytesIO(pix.tobytes("png"))) as img:
+                remain = deadline - time.monotonic()
+                if remain > 0.25:
+                    ocr_pages[i] = pytesseract.image_to_string(img, timeout=min(5, remain))
+        except (OSError, ValueError, RuntimeError):
+            # Keep failed/unread pages in their original position.
+            continue
     return ocr_pages
