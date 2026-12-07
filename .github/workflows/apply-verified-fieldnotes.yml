@@ -1,4 +1,4 @@
-name: Apply verified Fieldnotes attribution fix
+name: Apply verified Fieldnotes multi-paper fix
 on:
   push:
     branches: [euler/fieldnotes-verified-release-bundle]
@@ -15,18 +15,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
-      - name: Fast-forward the review branch to the exact verified fix
+      - name: Fast-forward verified code to the draft review branch
         shell: bash
         run: |
           set -euo pipefail
           target=refs/heads/euler/showcase-redesign-master
-          base=e8ee526eff2413e0e83b9e3a46d105b71414fa9d
-          verified=867ae2ff9cdd9f5b6d9dc05d5cb1a83d2f42be62
+          base=867ae2ff9cdd9f5b6d9dc05d5cb1a83d2f42be62
+          verified=37f2229f3ccee37fb3c817e6f20214e3ca65c91b
           actual=$(git ls-remote --exit-code origin "$target" | cut -f1)
           test "$actual" = "$base"
-          echo '8e28ce192441a2bc93ad14a054d7933dd670a4e7050b265f38c62d9cc9cc547f  fieldnotes-attribution-fix.bundle' | sha256sum -c -
-          git bundle verify fieldnotes-attribution-fix.bundle
-          git fetch ./fieldnotes-attribution-fix.bundle HEAD
+          echo 'e279118b5c11b6452b88cd4d55abb6a07a160b355e07428d9467a9bfa660d7ff  fieldnotes-multi-paper.bundle' | sha256sum -c -
+          git bundle verify fieldnotes-multi-paper.bundle
+          git fetch ./fieldnotes-multi-paper.bundle HEAD
           test "$(git rev-parse FETCH_HEAD)" = "$verified"
           test "$(git rev-parse FETCH_HEAD^)" = "$base"
           git push origin "FETCH_HEAD:$target"
