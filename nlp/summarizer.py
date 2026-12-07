@@ -11,7 +11,7 @@ from sumy.summarizers.lsa import LsaSummarizer
 from sumy.nlp.stemmers import Stemmer
 from sumy.utils import get_stop_words
 
-import ollama
+from .model_provider import complete
 
 # Change to "research-analyzer-finetuned" after running fine_tune/
 OLLAMA_MODEL = "llama3.1:8b"  # or "research-analyzer-finetuned"
@@ -43,26 +43,11 @@ SECTION_HEADERS = re.compile(
 )
 
 
-def _ollama_summarize(text: str, system_prompt: str, user_prompt: str) -> str:
-    """Call Ollama chat API with the given system and user prompts."""
-    words = text.split()
-    truncated = " ".join(words[:3000])
-    try:
-        response = ollama.chat(
-            model=OLLAMA_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user",   "content": user_prompt.format(text=truncated)},
-            ],
-            options={"temperature": 0.3, "top_p": 0.9, "num_predict": 600},
-        )
-        return response["message"]["content"].strip()
-    except Exception as e:
-        return (
-            f"[Ollama error: {e}. "
-            "Ensure Ollama is running (ollama serve) and "
-            "llama3.1:8b is pulled (ollama pull llama3.1:8b).]"
-        )
+def _model_summarize(text: str, system_prompt: str, user_prompt: str) -> str:
+    """Send a capped excerpt, not a file or an attachment."""
+    truncated = " ".join(text.split()[:3000])[:16000]
+    bounded = "<paper_excerpt>\n" + truncated + "\n</paper_excerpt>"
+    return complete(system_prompt, user_prompt.format(text=bounded))
 
 
 def extractive_summary(text: str, sentence_count: int = 10) -> str:
@@ -111,7 +96,7 @@ def generate_summary(text: str) -> str:
         "with numbers if available. Use plain English and briefly explain "
         "any technical terms.\n\nPaper:\n{text}"
     )
-    return _ollama_summarize(text, system, user)
+    return _model_summarize(text, system, user)
 
 
 def extract_methodology(text: str, nlp) -> str:
@@ -141,7 +126,7 @@ def extract_methodology(text: str, nlp) -> str:
         "dataset used, and training setup (model size, GPU, batch size) if mentioned. "
         "Write like you are explaining to a student, simplify complex ideas.\n\nPaper:\n{text}"
     )
-    return _ollama_summarize(source, system, user)
+    return _model_summarize(source, system, user)
 
 
 def extract_results(text: str, nlp) -> str:
@@ -169,41 +154,43 @@ def extract_results(text: str, nlp) -> str:
         "specific numbers or percentages, comparison to baselines, and any limitations "
         "mentioned.\n\nPaper:\n{text}"
     )
-    return _ollama_summarize(source, system, user)
+    return _model_summarize(source, system, user)
+
+
+def extract_finding_entries(text: str) -> list[tuple[str, str]]:
+    """Return model findings with optional verbatim locator candidates."""
+    system = "You are a research assistant extracting key findings."
+    user = (
+        "Extract up to five findings from the paper and explain why each matters. "
+        "Use one line per item. After three vertical bars, include one verbatim "
+        "contiguous excerpt (8–30 words) copied from the paper. Use NONE when "
+        "no exact excerpt is available. Do not invent or rewrite excerpts. "
+        "Format: 1. [finding and why it matters] ||| [verbatim excerpt or NONE]\n\n"
+        "Paper:\n{text}"
+    )
+    raw = _model_summarize(text, system, user)
+    findings = []
+    for line in raw.splitlines():
+        m = re.match(r"^[1-5][.)]\s+(.+)", line.strip())
+        if not m:
+            continue
+        finding, _, quote = m.group(1).partition("|||")
+        quote = quote.strip().strip('“”"').strip()
+        if finding.strip():
+            findings.append((finding.strip(), "" if quote.upper() == "NONE" else quote))
+    if len(findings) >= 2:
+        return findings[:5]
+
+    parser = PlaintextParser.from_string(text, Tokenizer(LANG))
+    summarizer = LsaSummarizer(Stemmer(LANG))
+    summarizer.stop_words = get_stop_words(LANG)
+    sentences = [str(s).strip() for s in summarizer(parser.document, 6)]
+    return [(sentence, sentence) for sentence in sentences if len(sentence) > 20]
 
 
 def extract_key_findings(text: str) -> list[str]:
-    """Top findings as a numbered list via Ollama, with LSA fallback."""
-    system = (
-        "You are a research assistant extracting key findings and explaining why they matter."
-    )
-    user = (
-        "Extract exactly 5 KEY FINDINGS. For each: write 2-3 sentences, "
-        "explain what was found AND why it matters, use plain language, "
-        "do not copy sentences from the paper. Format as:\n"
-        "1. [finding]\n2. [finding]\n3. [finding]\n4. [finding]\n5. [finding]\n\n"
-        "Paper:\n{text}"
-    )
-    raw = _ollama_summarize(text, system, user)
-
-    # Parse numbered lines
-    findings = []
-    for line in raw.splitlines():
-        line = line.strip()
-        m = re.match(r'^[1-5][.)]\s+(.+)', line)
-        if m:
-            findings.append(m.group(1).strip())
-
-    if len(findings) >= 2:
-        return findings
-
-    # Fallback: LSA extractive sentences
-    parser = PlaintextParser.from_string(text, Tokenizer(LANG))
-    stemmer = Stemmer(LANG)
-    summarizer = LsaSummarizer(stemmer)
-    summarizer.stop_words = get_stop_words(LANG)
-    sentences = summarizer(parser.document, 6)
-    return [str(s).strip() for s in sentences if len(str(s).strip()) > 20]
+    """Preserve the finding-only interface used by existing callers."""
+    return [finding for finding, _ in extract_finding_entries(text)]
 
 
 def generate_strengths_weaknesses(text: str) -> dict[str, str]:
@@ -215,9 +202,9 @@ def generate_strengths_weaknesses(text: str) -> dict[str, str]:
         "Be specific.\n\nPaper:\n{text}"
     )
     return {
-        "analysis": _ollama_summarize(text, system, user),
+        "analysis": _model_summarize(text, system, user),
         "disclaimer": (
-            "Generated by local LLM (llama3.1:8b). "
+            "Generated by the configured language model. "
             "Use as a starting point for your own assessment."
         ),
     }
@@ -243,9 +230,9 @@ def generate_future_scope(text: str) -> dict[str, str]:
         "Write in plain English.\n\nPaper:\n{text}"
     )
     return {
-        "analysis": _ollama_summarize(source, system, user),
+        "analysis": _model_summarize(source, system, user),
         "disclaimer": (
-            "Generated by local LLM (llama3.1:8b). "
+            "Generated by the configured language model. "
             "These directions should be validated against the actual paper content "
             "and domain expertise."
         ),

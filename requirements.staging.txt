@@ -1,0 +1,12 @@
+flask
+PyMuPDF
+pytesseract
+Pillow
+spacy
+nltk
+sumy
+scikit-learn
+fpdf2
+python-dotenv
+rouge-score
+gunicorn

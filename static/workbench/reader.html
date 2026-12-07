@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self' blob: data:; img-src 'self' data: blob:; form-action 'none'; base-uri 'none'; object-src 'none'"><meta name="theme-color" content="#f3f4ec"><title>Private PDF Reader | Fieldnotes</title><meta name="description" content="Search and read research PDFs in your browser without uploading them."><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="./glass.css">
+<link rel="stylesheet" href="./reading-view.css">
+</head>
+<body>
+<header class="mast shell"><a class="brand" href="./"><svg width="23" height="24" viewBox="0 0 26 26" fill="none" aria-hidden="true"><path d="M5 4h10l5 5v13H5zM15 4v6h5M9 14h8m-8 4h5" stroke="currentColor" stroke-width="1.5"/></svg> Fieldnotes</a><a href="./#paper-intake">Try the sample</a></header>
+<main class="shell">
+<section class="intro" aria-labelledby="title">
+ <div><p class="eyebrow">Fieldnotes / Private reader</p><h1 id="title">Read your own paper.</h1><p class="lede">Find passages by phrase and check them against the original page. Your PDF stays in this browser.</p></div>
+ <div class="intake"><label for="pdf">Choose a research PDF</label><input type="file" accept=".pdf,application/pdf" id="pdf" disabled><button type="button" id="sample" disabled>Open a sample PDF</button><p class="minor">Up to 20 MB and 100 pages. This reader extracts existing text; it doesn’t run an AI model or OCR.</p></div>
+</section>
+<noscript><p class="notice">Enable JavaScript to open a PDF in your browser.</p></noscript>
+<p id="status" class="status" role="status"></p>
+<section class="desk" id="desk" hidden aria-labelledby="filename">
+ <header class="deskHead">
+  <div><p class="eyebrow">Open in this tab</p><h2 id="filename"></h2><p id="stats" class="minor"></p></div>
+  <button class="clear" type="button" id="clear">Close and clear PDF</button>
+ </header>
+ <div class="layout">
+  <section class="evidence" aria-labelledby="evidence-title">
+   <div class="panelHead"><h3 id="evidence-title">Find evidence</h3><p>Search the PDF text, or start with an automatically selected excerpt.</p></div>
+   <form id="search"><label for="query">Find a phrase</label><div class="searchLine"><input id="query" type="search" minlength="2" maxlength="160" placeholder="e.g. uncalibrated baseline" required><button type="submit">Search</button></div><button id="reset" class="quiet" type="button" hidden>Back to reading brief</button></form>
+   <div id="matches" class="matches" aria-live="polite"></div>
+  </section>
+  <section class="pagePane" id="pagePane" aria-labelledby="page-title">
+   <div class="viewerHead"><h3 id="page-title" tabindex="-1">Original PDF</h3><div class="pager"><button id="prev" type="button" aria-label="Previous page">←</button><span id="pageNumber"></span><button id="next" type="button" aria-label="Next page">→</button></div></div>
+   <div class="pageModes" role="group" aria-label="Page view">
+     <button type="button" id="originalView" aria-pressed="true" aria-controls="originalSheet">Original page</button>
+     <button type="button" id="readingView" aria-pressed="false" aria-controls="readingSheet">Reading view</button>
+   </div>
+   <div class="sheet" id="originalSheet"><canvas id="canvas" aria-label="Rendered PDF page"></canvas></div>
+   <div class="readingSheet" id="readingSheet" hidden>
+     <p class="readingNote">Text from this page, reorganized for reading. Headings and paragraphs are estimated from the layout. For exact formatting, see the original page.</p>
+     <article class="structuredText" id="pageText" aria-label="Structured page text"></article>
+     <section class="pageVisuals" id="visuals" aria-label="Pictures from this page" hidden></section>
+   </div>
+  </section>
+ </div>
+</section>
+</main>
+<footer class="shell">Browser-only reader. Files and results are not saved by Fieldnotes. Closing the PDF clears it from this workspace.</footer>
+<script type="module" src="reader.mjs"></script>
+</body></html>

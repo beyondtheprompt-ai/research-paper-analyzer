@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import json
-import traceback
+from .model_provider import ModelUnavailable
 from typing import Generator
 
 import spacy
 
 from .extractor import extract_text_from_pdf
+from .evidence import locate_quote
 from .summarizer import (
     generate_summary,
     extractive_summary,
     extract_methodology,
     extract_results,
-    extract_key_findings,
+    extract_finding_entries,
     generate_strengths_weaknesses,
     generate_future_scope,
 )
@@ -53,10 +54,10 @@ def analyze_paper(pdf_path: str) -> Generator[str, None, None]:
 
     The final event has step == total and contains the complete results dict.
     """
-    nlp = _get_nlp()
     results: dict = {}
 
     try:
+        nlp = _get_nlp()
         # Step 1: Text extraction
         yield _progress(1, "Extracting text from PDF...")
         doc_info = extract_text_from_pdf(pdf_path)
@@ -98,7 +99,11 @@ def analyze_paper(pdf_path: str) -> Generator[str, None, None]:
 
         # Step 7: Key findings
         yield _progress(7, "Extracting key findings...")
-        results["key_findings"] = extract_key_findings(text)
+        entries = extract_finding_entries(text)
+        results["key_findings"] = [finding for finding, _ in entries]
+        results["finding_evidence"] = [
+            locate_quote(quote, doc_info["page_text"]) for _, quote in entries
+        ]
 
         # Step 8: Strengths & weaknesses
         yield _progress(8, "Evaluating strengths and weaknesses...")
@@ -127,6 +132,8 @@ def analyze_paper(pdf_path: str) -> Generator[str, None, None]:
         # Final event – complete results
         yield f"data: {json.dumps({'step': TOTAL_STEPS, 'total': TOTAL_STEPS, 'label': 'Analysis complete!', 'results': results})}\n\n"
 
+    except ModelUnavailable as exc:
+        yield _progress(TOTAL_STEPS, "Analysis could not finish", {"error": str(exc)})
     except Exception:
-        tb = traceback.format_exc()
-        yield f"data: {json.dumps({'step': TOTAL_STEPS, 'total': TOTAL_STEPS, 'label': 'Analysis failed', 'data': {'error': str(tb)}})}\n\n"
+        yield _progress(TOTAL_STEPS, "Analysis could not finish",
+                        {"error": "The paper could not be processed. Try a readable PDF."})

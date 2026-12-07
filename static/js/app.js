@@ -66,6 +66,18 @@
   const MAX_SIZE = 25 * 1024 * 1024; // 25 MB
   const CIRCUMFERENCE = 2 * Math.PI * 78; // ~490.088
   let selectedFile = null;
+  let pdfPreviewUrl = null;
+  let pageImageUrl = null;
+  let pageRequest = null;
+  let selectedEvidencePage = null;
+  let activeUploadId = null;
+  let currentAnalysis = 0;
+  const consent = document.getElementById("providerConsent");
+  const hosted = document.body.dataset.hostedAnalysis === "true";
+  function refreshUploadState() {
+    analyzeBtn.disabled = !selectedFile || (hosted && !consent?.checked);
+  }
+  if (consent) consent.addEventListener("change", refreshUploadState);
   let analysisResults = null;
   let dragCounter = 0;
 
@@ -86,7 +98,8 @@
   // ============================================================
 
   function initTheme() {
-    const saved = localStorage.getItem("rpa-theme");
+    let saved;
+    try { saved = localStorage.getItem("rpa-theme"); } catch (_) {}
     if (saved) {
       document.documentElement.setAttribute("data-theme", saved);
     }
@@ -105,7 +118,7 @@
       next = prefersDark ? "light" : "dark";
     }
     html.setAttribute("data-theme", next);
-    localStorage.setItem("rpa-theme", next);
+    try { localStorage.setItem("rpa-theme", next); } catch (_) {}
 
     // Momentary animation on the toggle button
     themeToggle.classList.add("theme-toggle--animating");
@@ -116,6 +129,7 @@
 
   themeToggle.addEventListener("click", toggleTheme);
   initTheme();
+  showState("upload");
 
   // ============================================================
   // Header scroll shrink
@@ -125,51 +139,33 @@
 
   function initReadingProgress() {
     var bar = document.getElementById("readingProgressBar");
-    if (!bar) return;
+    const workspace = document.getElementById("reader-workspace");
+    if (!bar || !workspace) return;
 
     function updateProgress() {
       if (stateResults.hidden) return;
-      var scrollTop = window.scrollY || document.documentElement.scrollTop;
-      var docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      var scrollTop = workspace.scrollTop;
+      var docHeight = workspace.scrollHeight - workspace.clientHeight;
       var ratio = docHeight > 0 ? Math.min(scrollTop / docHeight, 1) : 0;
       bar.style.transform = "scaleX(" + ratio + ")";
     }
 
-    window.addEventListener("scroll", updateProgress, { passive: true });
+    workspace.addEventListener("scroll", updateProgress, { passive: true });
   }
 
   initReadingProgress();
-
-  // ============================================================
-  // Typewriter effect
-  // ============================================================
-
-  function typewriterEffect(element, text, speed) {
-    element.textContent = "";
-    element.classList.remove("typewriter-done");
-    let i = 0;
-    function type() {
-      if (i < text.length) {
-        element.textContent += text.charAt(i);
-        i++;
-        setTimeout(type, speed);
-      } else {
-        element.classList.add("typewriter-done");
-      }
-    }
-    type();
-  }
-
-  // Run typewriter on page load
-  setTimeout(function () {
-    typewriterEffect(heroTagline, "Analysis, completely offline", 45);
-  }, 500);
 
   // ============================================================
   // State switching
   // ============================================================
 
   function showState(state) {
+    const previous = document.body.dataset.fieldnotesState;
+    document.body.dataset.fieldnotesState = state;
+    if (previous && previous !== state) {
+      const workspace = document.getElementById("reader-workspace");
+      if (workspace) workspace.scrollTop = 0;
+    }
     stateUpload.hidden = state !== "upload";
     stateAnalyzing.hidden = state !== "analyzing";
     stateResults.hidden = state !== "results";
@@ -191,7 +187,8 @@
     }
 
     // Scroll to top on state change
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    document.getElementById("reader-workspace").scrollTop = 0;
+    document.body.dataset.workspaceState = state;
   }
 
   // ============================================================
@@ -234,7 +231,15 @@
   // Drag-and-drop + file selection (upload zone)
   // ============================================================
 
-  uploadZone.addEventListener("click", function () { fileInput.click(); });
+  uploadZone.addEventListener("click", function (event) {
+    if (event.target !== fileInput) fileInput.click();
+  });
+  uploadZone.addEventListener("keydown", function (event) {
+    if (event.target === uploadZone && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      fileInput.click();
+    }
+  });
 
   uploadZone.addEventListener("dragenter", function (e) {
     e.preventDefault();
@@ -262,26 +267,6 @@
     if (fileInput.files.length > 0) handleFile(fileInput.files[0]);
   });
 
-  function createUploadParticles() {
-    for (var i = 0; i < 7; i++) {
-      var p = document.createElement("div");
-      p.className = "upload-particle";
-      p.style.setProperty("--duration", (2.5 + Math.random() * 2) + "s");
-      p.style.setProperty("--delay", (Math.random() * 2.5) + "s");
-      p.style.left = (15 + Math.random() * 70) + "%";
-      p.style.bottom = (5 + Math.random() * 30) + "%";
-      uploadZone.appendChild(p);
-    }
-  }
-
-  function destroyUploadParticles() {
-    uploadZone.querySelectorAll(".upload-particle").forEach(function (p) {
-      p.remove();
-    });
-  }
-
-  createUploadParticles();
-
   function handleFile(file) {
     uploadError.hidden = true;
 
@@ -295,7 +280,6 @@
       return;
     }
 
-    destroyUploadParticles();
 
     selectedFile = file;
 
@@ -309,7 +293,7 @@
     filePreviewSize.textContent = formatSize(file.size);
     filePreview.hidden = false;
 
-    analyzeBtn.disabled = false;
+    refreshUploadState();
   }
 
   // File remove button
@@ -374,7 +358,7 @@
     }
     progressFill.style.width = "0%";
     progressLabel.textContent = "Starting analysis...";
-    progressStep.textContent = "Step 0/12";
+    progressStep.textContent = "Starting…";
 
     // Clear stepper
     if (progressStepper) {
@@ -452,26 +436,34 @@
   // ============================================================
 
   analyzeBtn.addEventListener("click", async function () {
-    if (!selectedFile) return;
+    if (!selectedFile || (hosted && !consent?.checked)) return;
 
+    const run = ++currentAnalysis;
+    const submittedFile = selectedFile;
     // Upload the file
     var formData = new FormData();
-    formData.append("file", selectedFile);
+    formData.append("file", submittedFile);
+    if (hosted) formData.append("provider_consent", "1");
 
     analyzeBtn.disabled = true;
 
     try {
       var uploadRes = await fetch("/api/upload", { method: "POST", body: formData });
       var uploadData = await uploadRes.json();
+      if (run !== currentAnalysis) return;
 
       if (!uploadRes.ok) {
-        showError(uploadData.error || "Upload failed.");
-        analyzeBtn.disabled = false;
+        uploadError.textContent = uploadData.error || "Upload failed.";
+        uploadError.hidden = false;
+        refreshUploadState();
         return;
       }
+      activeUploadId = uploadData.upload_id || null;
     } catch (err) {
-      showError("Upload failed. Please try again.");
-      analyzeBtn.disabled = false;
+      if (run !== currentAnalysis) return;
+      uploadError.textContent = "Upload failed. Please try again.";
+      uploadError.hidden = false;
+      refreshUploadState();
       return;
     }
 
@@ -481,49 +473,190 @@
 
     // Start analysis with SSE
     try {
-      var response = await fetch("/api/analyze", { method: "POST" });
-      var reader = response.body.getReader();
-      var decoder = new TextDecoder();
-
-      var buffer = "";
-
+      var response = await fetch(document.body.dataset.analysisPath === "/api/brief" ? "/api/brief" : "/api/analyze", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_id: activeUploadId })
+      });
+      if (run !== currentAnalysis) return;
+      if (!response.ok || !response.body) {
+        const problem = await response.json().catch(function () { return {}; });
+        throw new Error(problem.error || "Could not start analysis.");
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
       while (true) {
-        var result = await reader.read();
-        if (result.done) break;
-        buffer += decoder.decode(result.value, { stream: true });
-
-        // Parse SSE events from buffer
-        var lines = buffer.split("\n\n");
-        buffer = lines.pop(); // keep incomplete chunk
-
-        for (var idx = 0; idx < lines.length; idx++) {
-          var line = lines[idx];
-          if (!line.startsWith("data: ")) continue;
-          try {
-            var payload = JSON.parse(line.substring(6));
-            updateProgress(payload);
-
-            if (payload.results) {
-              analysisResults = payload.results;
-              renderResults(payload.results);
-              // 500ms delay so user sees 100% ring
-              await new Promise(function (resolve) { setTimeout(resolve, 500); });
-              showState("results");
-            } else if (payload.data && payload.data.error) {
-              showError(payload.data.error);
-              showState("upload");
-              analyzeBtn.disabled = false;
-            }
-          } catch (e) {
-            // ignore parse errors
+        const packet = await reader.read();
+        if (run !== currentAnalysis) { await reader.cancel(); return; }
+        if (packet.done) break;
+        buffer += decoder.decode(packet.value, {stream: true});
+        const events = buffer.split("\n\n");
+        buffer = events.pop();
+        for (const event of events) {
+          const line = event.split("\n").find(function (part) { return part.startsWith("data: "); });
+          if (!line) continue;
+          let payload;
+          try { payload = JSON.parse(line.slice(6)); } catch (_) { continue; }
+          updateProgress(payload);
+          if (payload.results) {
+            analysisResults = payload.results;
+            clearPdfPreview();
+            pdfPreviewUrl = URL.createObjectURL(submittedFile);
+            document.getElementById("activePaperTitle").textContent = submittedFile.name;
+            renderResults(payload.results);
+            showState("results");
+            if (payload.results.reading_brief) document.getElementById("verifiedBriefTitle").focus({preventScroll: true});
+            await reader.cancel().catch(function () {});
+            return;
+          }
+          if (payload.data && payload.data.error) {
+            throw new Error(payload.data.error);
           }
         }
       }
+      throw new Error("The analysis stopped before returning results. Please try again.");
     } catch (err) {
-      showError("Analysis failed. Please try again.");
+      if (run !== currentAnalysis) return;
+      if (activeUploadId) await removeStoredPaper(activeUploadId).catch(function () {});
+      if (run !== currentAnalysis) return;
+      activeUploadId = null;
+      uploadError.textContent = err.message || "Analysis failed. Please try again.";
+      uploadError.hidden = false;
       showState("upload");
-      analyzeBtn.disabled = false;
+      refreshUploadState();
     }
+  });
+
+  function clearPdfPreview() {
+    resetPageImage();
+    if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+    pdfPreviewUrl = null;
+    const link = document.getElementById("proofOpen");
+    link.hidden = true;
+    link.removeAttribute("href");
+  }
+
+  function resetPageImage() {
+    if (pageRequest) pageRequest.abort();
+    pageRequest = null;
+    selectedEvidencePage = null;
+    if (pageImageUrl) URL.revokeObjectURL(pageImageUrl);
+    pageImageUrl = null;
+    document.getElementById("proofImage").removeAttribute("src");
+    document.getElementById("proofImageButton").hidden = true;
+    document.getElementById("proofPreviewMessage").hidden = true;
+    document.getElementById("proofStage").dataset.preview = "idle";
+    const dialog = document.getElementById("proofDialog");
+    if (dialog.open) dialog.close();
+    document.getElementById("proofDialogImage").removeAttribute("src");
+  }
+
+  async function loadPageImage(page) {
+    resetPageImage();
+    if (!activeUploadId) return;
+    const controller = new AbortController();
+    pageRequest = controller;
+    selectedEvidencePage = page;
+    const stage = document.getElementById("proofStage");
+    const message = document.getElementById("proofPreviewMessage");
+    const picture = document.getElementById("proofImage");
+    const button = document.getElementById("proofImageButton");
+    stage.dataset.preview = "loading";
+    message.textContent = "Rendering the original PDF page…";
+    message.hidden = false;
+    try {
+      const response = await fetch("/api/evidence-page/" + page, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({upload_id: activeUploadId}),
+        signal: controller.signal
+      });
+      if (!response.ok || !/^image\/png(?:;|$)/i.test(response.headers.get("content-type") || "")) {
+        throw new Error("Preview unavailable");
+      }
+      const blob = await response.blob();
+      if (controller !== pageRequest || controller.signal.aborted) return;
+      pageImageUrl = URL.createObjectURL(blob);
+      picture.src = pageImageUrl;
+      await picture.decode();
+      if (controller !== pageRequest || controller.signal.aborted) return;
+      // The verified passage below remains readable if images or motion are off.
+      picture.alt = "";
+      button.setAttribute("aria-label", "Enlarge PDF page " + page);
+      stage.dataset.preview = "ready";
+      message.hidden = true;
+      button.hidden = false;
+    } catch (_) {
+      if (controller !== pageRequest || controller.signal.aborted) return;
+      resetPageImage();
+      stage.dataset.preview = "error";
+      message.textContent = "Page preview is unavailable. You can still open the original PDF.";
+      message.hidden = false;
+    }
+  }
+
+  const pageDialog = document.getElementById("proofDialog");
+  document.getElementById("proofImageButton").addEventListener("click", function () {
+    if (!pageImageUrl || !selectedEvidencePage) return;
+    const image = document.getElementById("proofDialogImage");
+    document.getElementById("proofDialogTitle").textContent = "Original PDF · page " + selectedEvidencePage;
+    image.alt = "Original scanned view of PDF page " + selectedEvidencePage + ". The selected excerpt is shown in the source inspector.";
+    image.src = pageImageUrl;
+    pageDialog.showModal();
+  });
+  pageDialog.addEventListener("close", function () {
+    document.getElementById("proofDialogImage").removeAttribute("src");
+  });
+
+  function inspectFinding(index, focus) {
+    const findings = analysisResults && analysisResults.key_findings;
+    const evidence = analysisResults && analysisResults.finding_evidence;
+    const row = evidence && evidence[index];
+    const status = document.getElementById("proofStatus");
+    const excerpt = document.getElementById("proofExcerpt");
+    const open = document.getElementById("proofOpen");
+    const note = document.getElementById("proofNote");
+    const stage = document.getElementById("proofStage");
+    const page = row && row.status === "located" && Number.isSafeInteger(row.page) &&
+      row.page > 0 && row.page <= Number(analysisResults.doc_info && analysisResults.doc_info.page_count);
+    const hasExcerpt = page && typeof row.excerpt === "string" && Boolean(row.excerpt.trim());
+    const title = document.getElementById("proofTitle");
+    document.querySelectorAll("[data-proof-index]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", String(Number(btn.dataset.proofIndex) === index));
+    });
+    title.textContent = findings && findings[index] ? "Finding " + (index + 1) : "Follow the finding";
+    status.textContent = hasExcerpt ? "Exact excerpt · PDF page " + row.page :
+      (row && row.status === "ambiguous" ? "Excerpt appears on multiple pages" :
+        (index >= 0 ? "No exact source located" : "No finding selected"));
+    stage.dataset.location = hasExcerpt ? "located" : "initial";
+    document.getElementById("proofPageMark").textContent = hasExcerpt ? "P. " + row.page : "PDF";
+    excerpt.hidden = !hasExcerpt;
+    excerpt.textContent = hasExcerpt ? row.excerpt : "";
+    note.textContent = hasExcerpt ? "Excerpt location verified against extracted text. Read the page to judge whether it supports the finding." :
+      (index >= 0 ? "No single page can be linked. Treat this finding as a reading lead, not a cited claim." :
+        "Use Key Findings to inspect a claim and return to your source.");
+    open.hidden = !hasExcerpt || !pdfPreviewUrl;
+    open.removeAttribute("href");
+    if (!open.hidden) {
+      open.href = pdfPreviewUrl + "#page=" + row.page;
+      open.textContent = "Open PDF page " + row.page;
+    }
+    // Update visual depth only while the scene animates; no continuous render loop.
+    if (hasExcerpt && stage.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const sheet = stage.querySelector(".proof-sheet:last-child");
+      sheet.getAnimations().forEach(function (animation) { animation.cancel(); });
+      sheet.animate([{transform:"translate3d(0,0,0) rotateX(26deg) rotateY(-19deg) rotateZ(-9deg)"},
+        {transform:"translate3d(12px,-9px,42px) rotateX(9deg) rotateY(-9deg) rotateZ(0)"}],
+        {duration:460,easing:"cubic-bezier(.2,.8,.2,1)"});
+    }
+    if (hasExcerpt) void loadPageImage(row.page);
+    else resetPageImage();
+    if (focus) title.focus();
+  }
+
+  document.getElementById("findingsText").addEventListener("click", function (event) {
+    const control = event.target.closest("[data-proof-index]");
+    if (control) inspectFinding(Number(control.dataset.proofIndex), true);
   });
 
   // ============================================================
@@ -666,7 +799,115 @@
     return html;
   }
 
+  function filterFindings() {
+    const onlyLocated = document.getElementById("verifiedOnly").checked;
+    const cards = Array.from(document.querySelectorAll("#findingsText .finding-card"));
+    let shown = 0;
+    cards.forEach(function (card) {
+      card.hidden = onlyLocated && card.dataset.located !== "true";
+      if (!card.hidden) shown++;
+    });
+    document.getElementById("findingCount").textContent = shown + " of " + cards.length + " findings";
+    document.getElementById("noVerifiedFindings").hidden = !onlyLocated || shown !== 0;
+    const selected = document.querySelector('[data-proof-index][aria-pressed="true"]');
+    if (selected?.closest(".finding-card").hidden) inspectFinding(-1, false);
+  }
+  document.getElementById("verifiedOnly").addEventListener("change", filterFindings);
+
+  function briefSnippet(value, fallback) {
+    if (typeof value !== "string") return fallback;
+    const text = value.replace(/\s+/g, " ").trim();
+    if (!text || /^n\/a\.?$/i.test(text)) return fallback;
+    if (text.length <= 225) return text;
+    const edge = text.lastIndexOf(" ", 225);
+    return text.slice(0, edge > 130 ? edge : 225) + "…";
+  }
+
+  document.querySelector(".reading-brief").addEventListener("click", function (event) {
+    const link = event.target.closest("[data-brief-section]");
+    if (!link) return;
+    activateSection(link.dataset.briefSection);
+    const heading = contentArea.querySelector(".content-panel.active h3");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  });
+
+  function renderVerifiedBrief(brief, info) {
+    const section = document.getElementById("verifiedBrief");
+    section.hidden = !brief;
+    document.querySelector(".reading-brief").hidden = Boolean(brief);
+    const host = document.getElementById("verifiedBriefContent");
+    host.replaceChildren();
+    if (!brief) return;
+    const append = (parent, tag, text, cls) => {
+      const item = document.createElement(tag);
+      if (text) item.textContent = text;
+      if (cls) item.className = cls;
+      parent.append(item);
+      return item;
+    };
+    const link = (parent, src, label) => {
+      if (!pdfPreviewUrl || !src || !Number.isSafeInteger(src.page) || src.page < 1 || src.page > info.page_count) return;
+      const a = append(parent, "a", (label || "Open source") + " · page " + src.page, "verified-link");
+      a.href = pdfPreviewUrl + "#page=" + src.page;
+      a.target = "_blank"; a.rel = "noopener";
+    };
+    const source = (parent, src) => {
+      if (!src) return;
+      const fold = append(parent, "details", null, "verified-quote");
+      append(fold, "summary", "Read the exact passage · page " + src.page);
+      append(fold, "blockquote", src.excerpt);
+      link(fold, src);
+    };
+    const cov = brief.coverage || {};
+    document.getElementById("verifiedCoverage").textContent = cov.text_pages + " of " + cov.pages +
+      " pages provided readable text; " + cov.covered_pages + " contributed candidate passages.";
+    const ask = append(host, "article", null, "verified-card");
+    append(ask, "h4", brief.question?.kind === "author_aim" ? "Study aim (authors’ words)" : "What question did the paper ask?");
+    append(ask, "p", brief.question?.text || "The research question could not be verified from the extracted text.");
+    if (brief.question) source(ask, brief.question.source);
+    const findings = Array.isArray(brief.findings) ? brief.findings : [];
+    if (brief.note) append(host, "p", brief.note, "verified-message");
+    findings.forEach((f, i) => {
+      const card = append(host, "article", null, "verified-card");
+      append(card, "h4", (i + 1) + ". What the authors found");
+      append(card, "p", f.finding, "verified-finding");
+      append(card, "h5", "Why it matters (interpretation)");
+      append(card, "p", f.why);
+      append(card, "h5", "Where the evidence stops");
+      append(card, "p", f.limit || "No matching limitation was verified. Don’t assume this applies beyond the reported test.");
+      if (f.limit_source) source(card, f.limit_source);
+      source(card, f.source);
+      const control = append(card, "button", "Inspect original page " + f.source.page, "verified-link");
+      control.type = "button";
+      control.addEventListener("click", () => inspectFinding(i, true));
+    });
+    if (Array.isArray(brief.stated_limits) && brief.stated_limits.length) {
+      const limits = append(host, "article", null, "verified-card");
+      append(limits, "h4", "Limitations the authors state");
+      brief.stated_limits.forEach(src => source(limits, src));
+    }
+    if (Array.isArray(brief.visual_refs) && brief.visual_refs.length) {
+      const fig = append(host, "article", null, "verified-card");
+      append(fig, "h4", "Figures and tables to check");
+      append(fig, "p", "These pages are leads for manual review. A reference is not a finding, and chart values weren’t inferred.");
+      brief.visual_refs.forEach(src => link(fig, src, src.label));
+    }
+  }
+
   function renderResults(r) {
+    renderVerifiedBrief(r.reading_brief, r.doc_info || {});
+    document.getElementById("briefMethod").textContent = briefSnippet(r.methodology, "No methodology was extracted.");
+    document.getElementById("briefResult").textContent = briefSnippet(r.results_discussion, "No results were extracted.");
+    document.getElementById("briefLimits").textContent = briefSnippet(r.strengths_weaknesses && r.strengths_weaknesses.analysis, "No reviewer notes were produced.");
+    const totalFindings = Array.isArray(r.key_findings) ? r.key_findings.length : 0;
+    const located = (Array.isArray(r.finding_evidence) ? r.finding_evidence.slice(0, totalFindings) : []).filter(function (item) {
+      return item && item.status === "located";
+    }).length;
+    document.getElementById("briefCoverage").textContent = totalFindings ?
+      located + " of " + totalFindings + " findings have a located excerpt" : "No findings to verify";
+
     // Stats
     var info = r.doc_info || {};
     statPages.textContent = (info.page_count || 0) + " pages";
@@ -686,13 +927,21 @@
     // Key Findings — finding cards
     var findings = r.key_findings || [];
     var findingsHtml = "";
+    var evidence = r.finding_evidence || [];
     for (var fi = 0; fi < findings.length; fi++) {
-      findingsHtml += '<div class="finding-card">' +
+      var evidenceStatus = evidence[fi] && evidence[fi].status;
+      var badge = evidenceStatus === "located" ? "Exact excerpt" :
+        (evidenceStatus === "ambiguous" ? "Multiple pages" : "No exact excerpt");
+      findingsHtml += '<div class="finding-card" data-located="' + (evidenceStatus === 'located') + '">' +
         '<div class="finding-card__number">' + (fi + 1) + '</div>' +
-        '<div class="finding-card__text">' + escHtml(findings[fi]) + '</div>' +
+        '<div class="finding-card__text"><p>' + escHtml(findings[fi]) + '</p>' +
+        '<div class="proof-actions"><span class="proof-badge">' + badge + '</span><button type="button" class="proof-button" data-proof-index="' + fi +
+        '" aria-pressed="false" aria-label="Inspect source for finding ' + (fi + 1) + '">Inspect source <span aria-hidden="true">→</span></button></div></div>' +
         '</div>';
     }
     document.getElementById("findingsText").innerHTML = findingsHtml || "<p>No key findings available.</p>";
+    document.getElementById("verifiedOnly").checked = false;
+    filterFindings();
 
     // Keywords
     var kws = r.keywords || [];
@@ -742,8 +991,8 @@
     // Model Evaluation
     renderEvaluation(r.evaluation, r.embeddings);
 
-    // Activate first section
-    activateSection("summary");
+    inspectFinding(-1, false);
+    activateSection("key_findings");
 
     // Setup bottom sheet for mobile
     setupBottomSheet();
@@ -1101,18 +1350,23 @@
       var res = await fetch("/api/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sections: sections }),
+        body: JSON.stringify({ sections: sections, upload_id: activeUploadId }),
       });
-      var data = await res.json();
-
       if (!res.ok) {
+        const data = await res.json().catch(function () { return {}; });
         showToast(data.error || "Export failed.");
         return;
       }
-
-      // Trigger download
-      window.location.href = "/api/export/download/" + data.export_id;
-      showToast("PDF report downloaded!");
+      if (!/^application\/pdf(?:;|$)/i.test(res.headers.get("content-type") || "")) {
+        throw new Error("Invalid report format.");
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const download = document.createElement("a");
+      download.href = url;
+      download.download = "analysis-report.pdf";
+      download.click();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+      showToast("PDF report ready.");
       exportModal.hidden = true;
     } catch (err) {
       showToast("Export failed. Please try again.");
@@ -1126,7 +1380,41 @@
   // New Analysis
   // ============================================================
 
-  newAnalysisBtn.addEventListener("click", function () {
+  async function removeStoredPaper(key) {
+    const response = await fetch("/api/paper/delete", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ upload_id: key })
+    });
+    if (response.ok || response.status === 404) return;
+    const issue = await response.json().catch(function () { return {}; });
+    throw new Error(issue.error || "The paper could not be removed.");
+  }
+
+  const deleteDialog = document.getElementById("deleteDialog");
+  const deleteConfirm = document.getElementById("deleteConfirm");
+  document.getElementById("deletePaper").addEventListener("click", function () {
+    if (activeUploadId) deleteDialog.showModal();
+  });
+  deleteConfirm.addEventListener("click", async function () {
+    const key = activeUploadId;
+    deleteConfirm.disabled = true;
+    try {
+      await removeStoredPaper(key);
+      if (key !== activeUploadId) return;
+      deleteDialog.close();
+      resetWorkspace();
+      showToast("Paper and analysis removed.");
+    } catch (error) {
+      showToast(error.message || "Removal failed.");
+    } finally {
+      deleteConfirm.disabled = false;
+    }
+  });
+
+  function resetWorkspace() {
+    currentAnalysis++;
+    clearPdfPreview();
+    activeUploadId = null;
     selectedFile = null;
     analysisResults = null;
     fileInput.value = "";
@@ -1140,14 +1428,8 @@
 
     showState("upload");
 
-    // Recreate upload particles
-    destroyUploadParticles();
-    createUploadParticles();
-
-    // Re-trigger typewriter
-    setTimeout(function () {
-      typewriterEffect(heroTagline, "Analysis, completely offline", 45);
-    }, 300);
-  });
+    if (consent) consent.checked = false;
+  }
+  newAnalysisBtn.addEventListener("click", resetWorkspace);
 
 })();

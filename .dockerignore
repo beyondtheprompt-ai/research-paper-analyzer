@@ -1,0 +1,10 @@
+**
+!requirements.staging.txt
+!app.py
+!staging.py
+!nlp/
+!nlp/**.py
+!templates/
+!templates/**
+!static/
+!static/**

@@ -1,0 +1,159 @@
+/* Canopy glass: quiet botanical color behind just a few structural panes. */
+:root {
+  --glass-outline: #718f7b;
+  --glass-lit: #fffdf1;
+  --glass-shade: #e6f0df;
+  --glass-shadow: 0 18px 45px rgb(34 70 49 / .11), 0 4px 12px rgb(34 70 49 / .06), inset 0 1px 1px rgb(255 255 255 / .9);
+  --curve-large: 29px;
+  --curve-panel: 22px;
+  --curve-control: 12px;
+}
+.observatory {
+  background:
+    radial-gradient(ellipse 33% 42% at 18% 43%, #ffefdb 0%, transparent 85%),
+    radial-gradient(ellipse 35% 60% at 80% 38%, #bdd9bb 0%, transparent 85%),
+    radial-gradient(ellipse 36% 48% at 53% 76%, #dae9c4 0%, transparent 85%),
+    linear-gradient(141deg,#fbf8ec 3%,#edf4e7 65%,#e9f1e6);
+}
+.observatory .mast {
+  border-color:#78917e60;
+}
+.observatory .mast nav .open-paper {
+  background:rgb(251 252 241 / .80);
+  border:1px solid #819886;
+  border-radius:100px;
+  padding:6px 15px;
+  text-decoration:none;
+  color:#284838;
+}
+.observatory .mast nav .open-paper:hover {background:#e6f0df;}
+.observatory .home-pick, .home-reader .desk, body > main.shell .desk, body > main.shell .intake {
+  border:1px solid var(--glass-outline);
+  border-radius:var(--curve-panel);
+  background:linear-gradient(136deg,var(--glass-lit),var(--glass-shade));
+  box-shadow:var(--glass-shadow);
+}
+.observatory .home-pick {
+  padding:14px 15px 15px;
+}
+.observatory .home-pickHeader h2 {color:#193a2b;}
+.observatory .privacy-tag {
+  border-radius:100px;
+  padding:2px 8px;
+  background:#e6eddb;
+  border:1px solid #a5b49f;
+  color:#294e3c;
+}
+.observatory .home-dropLine {
+  border:1px dashed #698a73;
+  border-radius:15px;
+  background:#f3f7ed;
+}
+.observatory .home-dropLine:hover {
+  border-color:#4d775d;
+}
+.observatory .home-pick.is-dragging .home-dropLine {
+  border-color:#315e45;
+  background:#dcebd4;
+  box-shadow:inset 0 0 0 1px #456a4e;
+}
+.observatory .file-symbol {
+  display:grid;
+  place-items:center;
+  width:35px;
+  height:40px;
+  border-radius:10px;
+  background:rgb(202 221 190 / .60);
+}
+.observatory .home-fileButton {
+  border-radius:var(--curve-control);
+  background:linear-gradient(160deg,#99365a,#762442);
+  box-shadow:inset 0 1px 0 #fff3,0 2px 5px #64294043;
+}
+.observatory .home-fileButton:hover {background:#78223f;}
+.observatory .actions .primary {
+  border-radius:100px;
+}
+.observatory .console {
+  border-radius:var(--curve-large);
+  isolation:isolate;
+  border-color:#758f7d;
+  box-shadow:0 25px 60px #244a3b26,0 1px 1px #fff9,inset 0 0 0 1px #fff9;
+  background:#f7faef;
+}
+.observatory .instrument {
+  background:#244a3b;
+  color:#fffaf0;
+  border-color:#365c49;
+  padding-inline:19px;
+}
+.observatory .scene {
+  background:
+    radial-gradient(ellipse 51% 58% at 24% 16%,#fcf9e1c9,transparent 80%),
+    radial-gradient(ellipse at 49% 50%,#cee2bb 0%,#e6f0db 55%,#f1f5e8 90%);
+}
+.observatory .readout {background:#f6faef;padding-inline:19px;}
+.observatory .node {
+  border-radius:var(--curve-control);
+  background:rgb(248 252 242 / .91);
+  box-shadow:0 5px 12px #3f74501f,inset 0 1px 0 #fff;
+}
+.observatory .node:hover {background:#eff7e8;}
+.observatory .node[aria-pressed=true] {
+  background:#f8e1e8;
+  box-shadow:0 4px 12px #922b4b28,inset 0 1px 0 #fff5;
+}
+.home-reader .desk,body > main.shell .desk {
+  overflow:hidden;
+}
+.home-reader .viewerHead,body > main.shell .viewerHead {
+  background:linear-gradient(125deg,#2b5541,#193d31);
+}
+.home-reader .sheet,body > main.shell .sheet {
+  background:linear-gradient(136deg,#e9f1df,#d7e7d6);
+}
+:is(.home-reader,body > main.shell) :is(.clear,.quiet,.matches button,.searchLine button,.searchLine input,.pager button,#sample) {
+  border-radius:var(--curve-control);
+}
+.home-reader .matches button,body > main.shell .matches button {
+  background:#f8faf1;
+  box-shadow:inset 0 1px 1px rgb(255 255 255 / .85);
+}
+.home-reader .matches button[aria-pressed=true],body > main.shell .matches button[aria-pressed=true] {
+  background:#f5dfe5;
+}
+.intake-entry .intake-panel {
+  border-radius:var(--curve-panel);
+  border-color:#829e88;
+  box-shadow:var(--glass-shadow);
+  background:linear-gradient(140deg,#fbfaf1,#e8f1e2);
+}
+.intake-entry :is(.proof-button,#analyzeBtn) {border-radius:var(--curve-control);}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .observatory .home-pick {
+    background:linear-gradient(133deg,rgb(255 255 246 / .87),rgb(231 242 224 / .76));
+    -webkit-backdrop-filter:blur(12px);
+    backdrop-filter:blur(12px);
+  }
+}
+@media(max-width:450px) {
+  :root {--curve-large:22px;--curve-panel:18px;}
+  .observatory .home-pick {padding:12px;}
+  .observatory .file-symbol {display:none;}
+  .observatory .instrument,.observatory .readout {padding-inline:13px;}
+}
+@media(prefers-reduced-transparency:reduce) {
+  .observatory .home-pick {background:#f8faf1;-webkit-backdrop-filter:none;backdrop-filter:none;}
+  .observatory .node {background:#f8faf1;}
+  .observatory .node[aria-pressed=true] {background:#f5dfe5;}
+}
+@media(forced-colors:active) {
+  .observatory :is(.home-pick,.home-dropLine,.home-fileButton,.privacy-tag,.console,.node),
+  .home-reader .desk,body > main.shell .desk {
+    border-color:CanvasText;
+    box-shadow:none;
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+  }
+  .observatory .home-fileButton:focus-within {outline-color:Highlight;}
+}
