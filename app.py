@@ -277,7 +277,8 @@ def _brief_payload(doc_info, brief):
     notes = []
     for f in findings:
         line = f["finding"] + " (PDF page " + str(f["source"]["page"]) + ")."
-        line += "\nWhy it matters (interpretation): " + f["why"]
+        if f.get("why"):
+            line += "\nWhy it matters (interpretation): " + f["why"]
         if f.get("limit_source"):
             line += "\nWhat it does not establish: " + f["limit"] + " (PDF page " + str(f["limit_source"]["page"]) + ")."
         notes.append(line)

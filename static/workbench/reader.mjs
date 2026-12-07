@@ -231,7 +231,9 @@ if(onHome&&briefProvider&&by('liveBrief')){
   if(brief.question)lines.push(brief.question.kind==='author_aim'?'## Study aim (authors’ words)':'## Study question',brief.question.text,'Source: PDF page '+brief.question.source.page,'');
   if(brief.note)lines.push(brief.note,'');
   brief.findings.forEach((f,i)=>{
-   lines.push('## '+(i+1)+'. '+f.finding,'','Why it matters (interpretation): '+f.why,'','Source: PDF page '+f.source.page,'> '+f.source.excerpt,'');
+   lines.push('## '+(i+1)+'. '+f.finding,'');
+   if(f.why)lines.push('Why it matters (interpretation): '+f.why,'');
+   lines.push('Source: PDF page '+f.source.page,'> '+f.source.excerpt,'');
    if(f.limit_source)lines.push('Where the evidence stops: '+f.limit,'Source: PDF page '+f.limit_source.page,'> '+f.limit_source.excerpt,'');
   });
   if(brief.stated_limits?.length){lines.push('## Author-stated limitations','');brief.stated_limits.forEach(src=>lines.push('PDF page '+src.page,'> '+src.excerpt,''));}
@@ -267,7 +269,7 @@ if(onHome&&briefProvider&&by('liveBrief')){
    for(const [i,f] of b.findings.entries()){
     const c=add(out,'article',null,'live-card');
     add(c,'h4',(i+1)+'. What the authors found');add(c,'p',f.finding,'live-headline');
-    add(c,'h5','Why it matters (interpretation)');add(c,'p',f.why);
+    if(f.why){add(c,'h5','Why it matters (interpretation)');add(c,'p',f.why);}
     add(c,'h5','Where the evidence stops');add(c,'p',f.limit||'No supporting limitation was found. Don’t generalize beyond the reported test.');
     evidence(c,f.source);if(f.limit_source)evidence(c,f.limit_source);jump(c,f.source,'Inspect finding');
    }

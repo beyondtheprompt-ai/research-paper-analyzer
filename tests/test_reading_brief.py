@@ -86,6 +86,17 @@ class BriefUnitTests(unittest.TestCase):
         model,_ = provider(result="The calibrated model failed to reduce forecast error on the held-out data.",negative=True)
         self.assertEqual(build_brief(source_pages(),model=model)["findings"],[])
 
+    def test_verified_result_survives_rejected_interpretation(self):
+        source_model, _ = provider()
+        def model(system, payload):
+            reply = json.loads(source_model(system, payload))
+            if "cards" in reply:
+                reply["cards"][0]["why"] = False
+            return json.dumps(reply)
+        brief = build_brief(source_pages(), model=model)
+        self.assertEqual(brief["findings"][0]["finding"], RESULT)
+        self.assertEqual(brief["findings"][0]["why"], "")
+
     def test_figure_only_text_does_not_create_a_numeric_finding(self):
         pages = ["Introduction\n" + AIM,"Results\n" + VISUAL]
         def forbidden(*_):
@@ -126,6 +137,24 @@ class BriefUnitTests(unittest.TestCase):
         pages = ["Results\nAn earlier study achieved impressive performance on a separate benchmark. " + RESULT]
         rows, _ = collect(pages)
         self.assertEqual([r.excerpt for r in rows if r.kind == "result"], [RESULT])
+
+    def test_experiments_and_experimental_results_are_result_sections(self):
+        comparison = "The revised network needs 8 times fewer steps than the baseline to reach 72.2% accuracy."
+        confirmation = "The replicate reached 74.8% accuracy on the fixed evaluation split."
+        pages = ["4. Experiments\n4.1. Image classification\n" + comparison,
+                 "5 Experimental Results\n" + confirmation]
+        rows, _ = collect(pages)
+        results = [r for r in rows if r.kind == "result"]
+        self.assertEqual({(r.page, r.excerpt) for r in results}, {(1, comparison), (2, confirmation)})
+
+    def test_named_evaluation_keeps_prose_context_but_excludes_caption(self):
+        context = "Figure 5 shows agreement with expert ratings on an independent dataset of fifty inputs."
+        comparison = "The correlation coefficient of 0.91 indicates that the score tracks the expert assessments in this test."
+        pages = ["4 Metric vs Expert Evaluation\n" + context + " " + comparison
+                 + "\nFigure 5: Example score with 99% accuracy."]
+        rows, _ = collect(pages)
+        result = [r for r in rows if r.kind == "result"]
+        self.assertEqual([r.excerpt for r in result], [context + " " + comparison])
 
     def test_results_that_point_to_unstated_conditions_are_not_candidate_findings(self):
         pages = ["Results\nThe runtime ordering reverses when the task runs on the GPU. "
