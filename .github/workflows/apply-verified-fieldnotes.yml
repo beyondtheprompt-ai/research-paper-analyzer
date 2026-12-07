@@ -1,4 +1,4 @@
-name: Apply verified Fieldnotes release
+name: Apply verified Fieldnotes attribution fix
 on:
   push:
     branches: [euler/fieldnotes-verified-release-bundle]
@@ -15,18 +15,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
-      - name: Apply the exact tested commit without force
+      - name: Fast-forward the review branch to the exact verified fix
         shell: bash
         run: |
           set -euo pipefail
           target=refs/heads/euler/showcase-redesign-master
-          base=8a915b4a40acd9c7af3aa5581a5bb21d4ef3afe2
-          verified=e8ee526eff2413e0e83b9e3a46d105b71414fa9d
+          base=e8ee526eff2413e0e83b9e3a46d105b71414fa9d
+          verified=867ae2ff9cdd9f5b6d9dc05d5cb1a83d2f42be62
           actual=$(git ls-remote --exit-code origin "$target" | cut -f1)
           test "$actual" = "$base"
-          echo '85d8ca650615e530bcfefc0d853b4213cce318ea2ec2ae48a2801c71840d65a8  fieldnotes-release.bundle' | sha256sum -c -
-          git bundle verify fieldnotes-release.bundle
-          git fetch ./fieldnotes-release.bundle HEAD
+          echo '8e28ce192441a2bc93ad14a054d7933dd670a4e7050b265f38c62d9cc9cc547f  fieldnotes-attribution-fix.bundle' | sha256sum -c -
+          git bundle verify fieldnotes-attribution-fix.bundle
+          git fetch ./fieldnotes-attribution-fix.bundle HEAD
           test "$(git rev-parse FETCH_HEAD)" = "$verified"
           test "$(git rev-parse FETCH_HEAD^)" = "$base"
           git push origin "FETCH_HEAD:$target"
